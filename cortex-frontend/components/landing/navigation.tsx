@@ -5,12 +5,14 @@ import Image from "next/image";
 import { Button } from "@/components/ui/button";
 import { Menu, X, Sun, Moon } from "lucide-react";
 import { useTheme } from "next-themes";
+import { GitHubStarsButton } from "@/components/ui/github-stars-button";
 
 const navLinks = [
   { name: "Features", href: "#features" },
   { name: "Capabilities", href: "#integrations" },
   { name: "Security", href: "#security" },
   { name: "Pricing", href: "#pricing" },
+  { name: "Docs", href: "/docs" },
 ];
 
 export function Navigation() {
@@ -113,7 +115,8 @@ export function Navigation() {
           </div>
 
           {/* Desktop CTA */}
-          <div className="hidden md:flex items-center gap-4">
+          <div className="hidden md:flex items-center gap-3">
+            <GitHubStarsButton compact={isScrolled} />
             <button
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
               className="p-2 text-foreground/70 hover:text-foreground transition-colors rounded-full hover:bg-foreground/5"
@@ -143,6 +146,7 @@ export function Navigation() {
 
           {/* Mobile Menu Button */}
           <div className="md:hidden flex items-center gap-2">
+            <GitHubStarsButton compact />
             <button
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
               className="p-2 text-foreground/70 hover:text-foreground transition-colors rounded-full hover:bg-foreground/5"

@@ -227,14 +227,8 @@ export function CortexCommandSearch({
     });
   };
 
-  const handleDocsClick = () => {
-    runAction(() => {
-      onOpenChange(false);
-      toast({
-        title: "Cortex Documentation",
-        description: "Official guides, architecture, and API documentation are coming soon.",
-      });
-    });
+  const handleDocsClick = (path = "/docs") => {
+    handleNavigate(path);
   };
 
   const isDark = theme === "dark";
@@ -796,9 +790,9 @@ export function CortexCommandSearch({
             {/* ─── 5. DOCUMENTATION ─── */}
             <CommandGroup heading="Documentation">
               <CommandItem
-                value="documentation docs guides api help reference manual"
-                onSelect={() => handleDocsClick()}
-                onClick={() => handleDocsClick()}
+                value="documentation docs guides architecture reference manual"
+                onSelect={() => handleDocsClick("/docs")}
+                onClick={() => handleDocsClick("/docs")}
                 className="flex items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer"
               >
                 <div className="flex items-center gap-2.5">
@@ -808,12 +802,32 @@ export function CortexCommandSearch({
                   <div className="flex flex-col">
                     <span className="text-sm font-medium flex items-center gap-2">
                       Cortex Documentation
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-                        Coming Soon
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/10 text-indigo-500">
+                        v2.0
                       </span>
                     </span>
                     <span className="text-[11px] text-muted-foreground">
-                      Architecture, hybrid retrieval & system references
+                      Guides, hybrid retrieval, agents &amp; system architecture
+                    </span>
+                  </div>
+                </div>
+                <ExternalLink className="w-3.5 h-3.5 text-muted-foreground" />
+              </CommandItem>
+
+              <CommandItem
+                value="faqs troubleshooting help questions support"
+                onSelect={() => handleDocsClick("/docs?topic=faqs-troubleshooting")}
+                onClick={() => handleDocsClick("/docs?topic=faqs-troubleshooting")}
+                className="flex items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="p-1.5 rounded-lg bg-indigo-500/10 text-indigo-500 shrink-0">
+                    <BookOpen className="w-4 h-4" />
+                  </div>
+                  <div className="flex flex-col">
+                    <span className="text-sm font-medium">FAQs &amp; Troubleshooting</span>
+                    <span className="text-[11px] text-muted-foreground">
+                      Common questions about uploads, permissions &amp; AI limits
                     </span>
                   </div>
                 </div>

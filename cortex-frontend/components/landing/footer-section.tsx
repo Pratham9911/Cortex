@@ -13,12 +13,15 @@ const footerLinks = {
     { name: "Pricing", href: "#pricing" },
   ],
   "System Architecture": [
-    { name: "Hybrid Retrieval (RRF)", href: "#features" },
-    { name: "Semantic Vector Search", href: "#features" },
-    { name: "Source-Aware Citations", href: "#security" },
-    { name: "Multi-Agent Workflows", href: "#integrations" },
+    { name: "System Architecture", href: "/docs?topic=system-architecture" },
+    { name: "Hybrid Retrieval (RRF)", href: "/docs?topic=how-cortex-works#hybrid-retrieval-rrf" },
+    { name: "Semantic Vector Search", href: "/docs?topic=how-cortex-works#ingestion-and-chunking" },
+    { name: "Source-Aware Citations", href: "/docs?topic=ai-chat-search#understanding-citations" },
+    { name: "Multi-Agent Workflows", href: "/docs?topic=ai-agents-workflows" },
   ],
   Workspace: [
+    { name: "Documentation", href: "/docs" },
+    { name: "FAQs & Help", href: "/docs?topic=faqs-troubleshooting" },
     { name: "Sign In", href: "/login" },
     { name: "Get Started", href: "/register" },
     {

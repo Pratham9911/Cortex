@@ -506,7 +506,16 @@ function SidebarContent({
                   icon={isDark ? Sun : Moon}
                   onClick={() => setTheme(isDark ? "light" : "dark")}
                 />
-                <NavRow id="Help" label="Help" icon={HelpCircle} />
+                <NavRow
+                  id="Help"
+                  label="Help & FAQs"
+                  icon={HelpCircle}
+                  onClick={() => {
+                    setProfileOpen(false)
+                    setIsMobileOpen(false)
+                    router.push("/docs?topic=faqs-troubleshooting")
+                  }}
+                />
               </div>
 
               {isPro ? (

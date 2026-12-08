@@ -241,7 +241,13 @@ function WorkspaceContent() {
               <Inbox className="h-4 w-4" />
               <InboxUnreadBadge count={inbox.unreadCount} />
             </Button>
-            <button className={cn("hidden md:grid h-9 w-9 place-items-center rounded-full border", isDark ? "border-zinc-700 text-zinc-300" : "border-slate-300 text-slate-600")}>
+            <button
+              type="button"
+              onClick={() => router.push("/docs?topic=faqs-troubleshooting")}
+              title="FAQs & Help"
+              aria-label="FAQs and Help"
+              className={cn("hidden md:grid h-9 w-9 place-items-center rounded-full border transition-colors hover:bg-muted/50", isDark ? "border-zinc-700 text-zinc-300" : "border-slate-300 text-slate-600")}
+            >
               <HelpCircle className="h-4 w-4" />
             </button>
             <button className={cn("hidden md:grid h-9 w-9 place-items-center rounded-full border", isDark ? "border-zinc-700 text-zinc-300" : "border-slate-300 text-slate-600")}>
@@ -267,8 +273,8 @@ function WorkspaceContent() {
                   </span>
                   Inbox
                 </DropdownMenuItem>
-                <DropdownMenuItem>
-                  <HelpCircle className="h-4 w-4" /> Help
+                <DropdownMenuItem onClick={() => router.push("/docs?topic=faqs-troubleshooting")}>
+                  <HelpCircle className="h-4 w-4" /> Help &amp; FAQs
                 </DropdownMenuItem>
                 <DropdownMenuItem>
                   <Lightbulb className="h-4 w-4" /> Feedback
