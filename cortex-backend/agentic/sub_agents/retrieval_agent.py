@@ -4,9 +4,10 @@ import re
 from dotenv import load_dotenv
 
 from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage
-from langchain_fireworks import ChatFireworks
 from langgraph.graph import StateGraph, START, END
 from langgraph.prebuilt import ToolNode
+
+from services.llm_factory import create_chat_llm
 
 from agentic.tools import project_search
 from agentic.state.retrieval_state import RetrievalState
@@ -32,22 +33,19 @@ SYSTEM_PROMPT = SystemMessage(
     )
 )
 
-# LLM with tools — used for iterative project document retrieval
-retrieval_llm_with_tools = ChatFireworks(
-    model=os.getenv("MAIN_MODEL"),
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+tools = [project_search]
+
+# LLM with tools — used for iterative project document retrieval (MAIN_MODEL -> MAIN_MODEL2 fallback)
+retrieval_llm = create_chat_llm(
+    tools=tools,
     temperature=0,
 )
 
 # LLM without tools — used for forced synthesis (graph-level enforcement)
-retrieval_llm_base = ChatFireworks(
-    model=os.getenv("MAIN_MODEL"),
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+retrieval_llm_base = create_chat_llm(
     temperature=0,
 )
 
-tools = [project_search]
-retrieval_llm = retrieval_llm_with_tools.bind_tools(tools)
 retrieval_tool_node = ToolNode(tools)
 
 

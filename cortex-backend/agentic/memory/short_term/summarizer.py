@@ -12,19 +12,15 @@ from collections.abc import Sequence
 
 from dotenv import load_dotenv
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from langchain_fireworks import ChatFireworks
+from services.llm_factory import create_chat_llm
 
 
 load_dotenv()
 
-MODEL = os.getenv("MAIN_MODEL")
-
 # reasoning_effort="none" disables Nemotron's thinking mode entirely.
 # response_format json_object is enforced at the API level — the model
 # cannot return anything other than valid JSON regardless of prompt.
-_llm = ChatFireworks(
-    model=MODEL,
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+_llm = create_chat_llm(
     temperature=0,
     max_tokens=1536,
     request_timeout=35,

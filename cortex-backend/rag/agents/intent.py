@@ -1,18 +1,12 @@
 import os
 import json
 
-from langchain_fireworks import ChatFireworks
-
-
 from typing import Optional
 from langchain_core.messages import BaseMessage
+from services.llm_factory import create_chat_llm
 
 
-MODEL = os.getenv("MAIN_MODEL")
-
-client = ChatFireworks(
-    model=MODEL,
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+client = create_chat_llm(
     temperature=0,
     max_tokens=256,
     reasoning_effort="none",

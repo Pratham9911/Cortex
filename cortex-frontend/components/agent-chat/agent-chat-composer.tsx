@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { ArrowUp, Brain, Mic, Paperclip, Plus, Settings, Sparkles, Square, X } from "lucide-react"
+import { ArrowUp, Brain, Plus, Square, X } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 function CortexAgentIcon({
@@ -60,7 +60,6 @@ type AgentChatComposerProps = {
   isDark: boolean
   isAgentMode?: boolean
   setIsAgentMode?: (active: boolean) => void
-  onOpenSettings?: () => void
   projectId?: number
   selectedDocs?: ProjectDocumentItem[]
   onSelectDocs?: (docs: ProjectDocumentItem[]) => void
@@ -76,7 +75,6 @@ export function AgentChatComposer({
   isDark,
   isAgentMode = false,
   setIsAgentMode,
-  onOpenSettings,
   projectId = 1,
   selectedDocs = [],
   onSelectDocs,
@@ -84,7 +82,6 @@ export function AgentChatComposer({
 }: AgentChatComposerProps) {
   const maxChars = 4000
   const textareaRef = useRef<HTMLTextAreaElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [value, setValue] = useState("")
 
@@ -141,17 +138,6 @@ export function AgentChatComposer({
       },
     },
     {
-      id: "upload",
-      label: "Add photos & files",
-      description: "Upload from computer",
-      icon: Paperclip,
-      action: () => {
-        fileInputRef.current?.click()
-        setMenuOpen(false)
-        setValue(value.replace(/\/$/, ""))
-      },
-    },
-    {
       id: "cortex-agent",
       label: "cortex-agent",
       description: "multi-step reasoning agent",
@@ -161,17 +147,6 @@ export function AgentChatComposer({
         setIsAgentMode?.(true)
         setMenuOpen(false)
         setValue(value.replace(/\/$/, "").replace(/cortex-agent/i, "").trim())
-      },
-    },
-    {
-      id: "setting",
-      label: "setting",
-      description: "open setting",
-      icon: Settings,
-      action: () => {
-        onOpenSettings?.()
-        setMenuOpen(false)
-        setValue(value.replace(/\/$/, ""))
       },
     },
   ]
@@ -214,25 +189,11 @@ export function AgentChatComposer({
     }
   }
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files
-    if (!files || files.length === 0) return
-    alert(`Selected ${files.length} file(s): ${Array.from(files).map((f) => f.name).join(", ")}`)
-  }
-
   const visibleDocs = selectedDocs.slice(0, 4)
   const remainingCount = selectedDocs.length - 4
 
   return (
     <div className="relative shrink-0 px-10 pb-3 pt-1">
-      <input
-        type="file"
-        ref={fileInputRef}
-        onChange={handleFileChange}
-        className="hidden"
-        multiple
-      />
-
       {/* Project Document Selection Modal */}
       <ProjectDocumentSelectModal
         isOpen={modalOpen}
@@ -474,21 +435,8 @@ export function AgentChatComposer({
               )}
             />
 
-          {/* Action buttons (Mic & Send / Stop) */}
+          {/* Action buttons (Send / Stop) */}
           <div className="flex items-center gap-1.5 mb-0.5 shrink-0">
-            <button
-              type="button"
-              aria-label="Voice input"
-              className={cn(
-                "grid size-9 place-items-center rounded-full transition-colors cursor-pointer",
-                isDark
-                  ? "text-zinc-400 hover:bg-zinc-800 hover:text-white"
-                  : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-              )}
-            >
-              <Mic className="size-[18px]" />
-            </button>
-
             {disabled ? (
               <button
                 type="button"

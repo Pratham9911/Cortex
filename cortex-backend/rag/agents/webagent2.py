@@ -1,9 +1,10 @@
 
 import os
 
+from services.llm_factory import call_fireworks_chat_completion
+
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY")
 FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY")
-FIREWORKS_NORMAL_MODEL = os.getenv("MAIN_MODEL", "accounts/fireworks/models/gpt-oss-120b")
 
 _SYNTHESIS_SYSTEM = (
     "You are a helpful assistant. "
@@ -19,18 +20,14 @@ _SYNTHESIS_SYSTEM = (
 def _synthesize_with_fireworks(query: str, snippets: list[dict]) -> str:
     """
     Fallback: when Tavily returns results but no pre-built answer,
-    synthesize one using Fireworks LLM.
+    synthesize one using Fireworks LLM (MAIN_MODEL -> MAIN_MODEL2 fallback).
     """
-    import json
-    import urllib.request
-
     context = "\n\n".join(
         f"[{i+1}] {s.get('title', '')}\n{s.get('snippet', '')}"
         for i, s in enumerate(snippets)
     )
 
     payload = {
-        "model": FIREWORKS_NORMAL_MODEL,
         "temperature": 0.2,
         "max_tokens": 1024,
         "messages": [
@@ -46,22 +43,7 @@ def _synthesize_with_fireworks(query: str, snippets: list[dict]) -> str:
         ],
     }
 
-    headers = {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {FIREWORKS_API_KEY}",
-    }
-
-    req = urllib.request.Request(
-        "https://api.fireworks.ai/inference/v1/chat/completions",
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST",
-    )
-
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
+    data = call_fireworks_chat_completion(payload, timeout=60)
     return data["choices"][0]["message"]["content"].strip()
 
 

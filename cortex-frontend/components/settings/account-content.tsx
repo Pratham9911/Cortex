@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Check, Loader2, LogOut, Save, Trash2, TriangleAlert } from "lucide-react"
+import { invalidateDashboardCache } from "@/lib/dashboard-cache"
 
 export default function AccountSettingsContent() {
   const { user, logout, updateUser } = useAuth()
@@ -89,6 +90,7 @@ export default function AccountSettingsContent() {
       }
       setName(data.name)
       updateUser({ name: data.name })
+      invalidateDashboardCache()
       setProfileSaved(true)
     } catch (error) {
       setProfileError(error instanceof Error ? error.message : "Could not update your name.")

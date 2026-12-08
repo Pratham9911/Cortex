@@ -23,6 +23,10 @@ import { ReactionDetailsDialog } from "./reaction-details-dialog"
 import { ReplyPreviewBar } from "./reply-preview-bar"
 import type { ChatMessage, DiscussionItem, WsChatEvent } from "./types"
 import { cn } from "@/lib/utils"
+import {
+  invalidateAnalyticsCache,
+  invalidateReportCache,
+} from "@/lib/insights-cache"
 import { getFileFormatIcon } from "@/components/agent-chat/project-document-select-modal"
 import { TeamDocumentSelectModal } from "./team-document-select-modal"
 import type { ProjectDocumentItem } from "@/lib/ai-agent"
@@ -409,6 +413,8 @@ export function DiscussionChat({
                 setCortexThinkingStatus(null)
                 setCortexAgentName(null)
                 void refreshAiQuota()
+                invalidateAnalyticsCache()
+                invalidateReportCache(getProjectId())
               }
               return
             }
@@ -421,6 +427,8 @@ export function DiscussionChat({
                 setCortexThinkingStatus(null)
                 setCortexAgentName(null)
                 void refreshAiQuota()
+                invalidateAnalyticsCache()
+                invalidateReportCache(getProjectId())
               }
 
               setMessages((prev) => {

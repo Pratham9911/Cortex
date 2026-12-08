@@ -1,13 +1,9 @@
 import os
 import json
-import urllib.error
-import urllib.request
+
+from services.llm_factory import call_fireworks_chat_completion
 
 FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY")
-FIREWORKS_CHAT_COMPLETIONS_URL = (
-    "https://api.fireworks.ai/inference/v1/chat/completions"
-)
-FIREWORKS_DECOMPOSER_MODEL = os.getenv("MAIN_MODEL")
 
 
 def decompose_query(query: str) -> dict:
@@ -80,7 +76,7 @@ Output:
         "queries": [
             {
                 "type": "project_knowledge",
-                "search_query": "Fallback to :"+query
+                "search_query": query
             }
         ]
     }
@@ -90,9 +86,9 @@ Output:
 
     try:
         payload = {
-            "model": FIREWORKS_DECOMPOSER_MODEL,
             "temperature": 0,
-            "max_tokens": 256,
+            "max_tokens": 512,
+            "reasoning_effort": "none",
             "messages": [
                 {
                     "role": "user",
@@ -102,23 +98,14 @@ Output:
             "response_format": {"type": "json_object"}
         }
 
-        headers = {
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {FIREWORKS_API_KEY}"
-        }
+        response_data = call_fireworks_chat_completion(payload, timeout=30)
 
-        request = urllib.request.Request(
-            FIREWORKS_CHAT_COMPLETIONS_URL,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST"
-        )
+        content = (response_data["choices"][0]["message"].get("content") or "").strip()
+        if content.startswith("```"):
+            content = content.strip("`")
+            if content.lower().startswith("json"):
+                content = content[4:].strip()
 
-        with urllib.request.urlopen(request, timeout=30) as response:
-            response_data = json.loads(response.read().decode("utf-8"))
-
-        content = response_data["choices"][0]["message"]["content"]
         result = json.loads(content)
         
         # Validation
@@ -150,11 +137,6 @@ Output:
             
         return {"queries": validated_queries}
 
-    except (
-        KeyError,
-        IndexError,
-        OSError,
-        json.JSONDecodeError,
-        urllib.error.URLError
-    ):
+    except Exception as exc:
+        print(f"[Multi-Hop Decomposer] Error ({exc}), using fallback query.")
         return VALID_FALLBACK

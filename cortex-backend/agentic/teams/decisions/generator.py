@@ -12,16 +12,12 @@ import os
 from typing import List, Dict, Any, Tuple
 from dotenv import load_dotenv
 from langchain_core.prompts import PromptTemplate
-from langchain_fireworks import ChatFireworks
+from services.llm_factory import create_chat_llm
 
 load_dotenv()
 
-MODEL_NAME = "accounts/fireworks/models/gpt-oss-120b"
-
-generator_llm = ChatFireworks(
-    model=MODEL_NAME,
+generator_llm = create_chat_llm(
     temperature=0,
-    api_key=os.getenv("FIREWORKS_API_KEY")
 )
 
 DECISION_GENERATOR_PROMPT = PromptTemplate.from_template(

@@ -49,6 +49,14 @@ import {
   parseDocumentPlanLimit,
   type DocumentPlanLimit,
 } from "@/components/documents/upload-status-dialogs"
+import { DocumentsListSkeleton } from "@/components/documents/documents-skeleton"
+import {
+  invalidateDocumentsCache,
+  readDocumentsCache,
+  writeDocumentsCache,
+} from "@/lib/documents-cache"
+import { invalidateDashboardCache } from "@/lib/dashboard-cache"
+import { invalidateReportCache } from "@/lib/insights-cache"
 import { wakeIngestionWorker } from "@/lib/wake-ingestion-worker"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -124,6 +132,7 @@ export default function DocumentsPage() {
   const [allDocuments, setAllDocuments]     = useState<DocumentItem[]>([])
   const [documents, setDocuments]           = useState<DocumentItem[]>([])
   const [loading, setLoading]               = useState(true)
+  const [isSyncing, setIsSyncing]           = useState(false)
   const [query, setQuery]                   = useState("")
   const [userMap, setUserMap]               = useState<Record<number, UserInfo>>({})
   const [avatars, setAvatars]               = useState<Record<string, string | null>>({})
@@ -218,36 +227,74 @@ export default function DocumentsPage() {
     } catch {} finally { setRetryingVersionId(null) }
   }
 
-  // ─── Fetch everything ─────────────────────────────────────────────────────
-  const fetchAll = useCallback(async () => {
-    setLoading(true)
+  const invalidateProjectDocsCache = useCallback(() => {
+    const projectId = localStorage.getItem("selected_project_id")
+    invalidateDocumentsCache(projectId)
+    invalidateDashboardCache(projectId)
+    invalidateReportCache(projectId)
+  }, [])
+
+  // ─── Fetch everything (Stale-While-Revalidate with Browser Cache) ────────
+  const fetchAll = useCallback(async (opts?: { silent?: boolean; forceRefresh?: boolean }) => {
+    const token = localStorage.getItem("access_token")
+    const projectId = localStorage.getItem("selected_project_id")
+    if (!token || !projectId) {
+      setLoading(false)
+      setIsSyncing(false)
+      return
+    }
+
+    const cached = !opts?.forceRefresh
+      ? readDocumentsCache<FolderItem, DocumentItem, UserInfo, TeamItem>(
+          projectId,
+          "root",
+          user?.user_id
+        )
+      : null
+
+    if (cached && !opts?.silent) {
+      setFolders(cached.folders)
+      setAllDocuments(cached.allDocuments || [])
+      setDocuments(cached.documents)
+      setUserMap(cached.userMap)
+      setAvatars(cached.avatars)
+      setCurrentUserRole(cached.currentUserRole)
+      setProjectTeams(cached.projectTeams)
+      setLoading(false)
+      setIsSyncing(true)
+    } else if (!opts?.silent) {
+      setLoading(true)
+    } else {
+      setIsSyncing(true)
+    }
+
     try {
-      const token = localStorage.getItem("access_token")
-      const projectId = localStorage.getItem("selected_project_id")
-      if (!token || !projectId) return
-
-      // Role
-      try {
-        const r = await fetch(`${apiUrl}/getprojects`, { headers: { Authorization: `Bearer ${token}` } })
-        if (r.ok) {
-          const d = await r.json()
-          const p = Array.isArray(d) ? d.find((x: any) => x.project_id === Number(projectId)) : null
-          if (p?.current_user_role) setCurrentUserRole(p.current_user_role)
-        }
-      } catch {}
-
-      // Teams for upload modal
-      try {
-        const tr = await fetch(`${apiUrl}/projects/${projectId}/teams`, { headers: { Authorization: `Bearer ${token}` } })
-        if (tr.ok) { const td = await tr.json(); setProjectTeams(Array.isArray(td) ? td : []) }
-      } catch {}
-
-      const [fRes, dRes] = await Promise.all([
-        fetch(`${apiUrl}/projects/${projectId}/folders`,   { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${apiUrl}/projects/${projectId}/documents`, { headers: { Authorization: `Bearer ${token}` } }),
+      const headers = { Authorization: `Bearer ${token}` }
+      const [projRes, teamsRes, fRes, dRes] = await Promise.all([
+        fetch(`${apiUrl}/getprojects`, { headers }).catch(() => null),
+        fetch(`${apiUrl}/projects/${projectId}/teams`, { headers }).catch(() => null),
+        fetch(`${apiUrl}/projects/${projectId}/folders`, { headers }),
+        fetch(`${apiUrl}/projects/${projectId}/documents`, { headers }),
       ])
 
-      const fList: FolderItem[]   = fRes.ok ? (await fRes.json()) : []
+      let resolvedRole: "admin" | "member" = cached?.currentUserRole || "member"
+      if (projRes?.ok) {
+        const d = await projRes.json().catch(() => null)
+        const p = Array.isArray(d) ? d.find((x: any) => x.project_id === Number(projectId)) : null
+        if (p?.current_user_role === "admin" || p?.current_user_role === "member") {
+          resolvedRole = p.current_user_role
+        }
+      }
+      setCurrentUserRole(resolvedRole)
+
+      let resolvedTeams: TeamItem[] = cached?.projectTeams || []
+      if (teamsRes?.ok) {
+        const td = await teamsRes.json().catch(() => [])
+        resolvedTeams = Array.isArray(td) ? td : []
+      }
+      setProjectTeams(resolvedTeams)
+
+      const fList: FolderItem[] = fRes.ok ? await fRes.json() : []
       const rawDocs: DocumentItem[] = dRes.ok ? await dRes.json() : []
       const dList = rawDocs.filter((d) => d.folder_id == null)
 
@@ -255,29 +302,60 @@ export default function DocumentsPage() {
       setAllDocuments(rawDocs)
       setDocuments(dList)
 
+      // Keep active right-panel item synchronized with latest backend state
+      setSelectedFolder((prev) =>
+        prev ? fList.find((f) => f.folder_id === prev.folder_id) ?? null : null
+      )
+      setSelectedDoc((prev) =>
+        prev ? rawDocs.find((d) => d.document_id === prev.document_id) ?? null : null
+      )
+
       // Avatars + names
+      let resolvedAvatars: Record<string, string | null> = cached?.avatars || {}
+      let resolvedUserMap: Record<number, UserInfo> = cached?.userMap || {}
       const ids = new Set<number>()
       fList.forEach(f => { ids.add(f.created_by); if (f.modified_by) ids.add(f.modified_by) })
       dList.forEach(d => { ids.add(d.owner_id); if (d.modified_by) ids.add(d.modified_by) })
       const uniqueIds = Array.from(ids).filter(Boolean)
       if (uniqueIds.length > 0) {
         const q = uniqueIds.map(id => `user_ids=${id}`).join("&")
-        const aRes = await fetch(`${apiUrl}/users/avatars?force_refresh=false&${q}`, { headers: { Authorization: `Bearer ${token}` } })
+        const aRes = await fetch(`${apiUrl}/users/avatars?force_refresh=false&${q}`, { headers })
         if (aRes.ok) {
           const aData = await aRes.json()
-          setAvatars(aData.avatars || {})
-          const nm: Record<number, UserInfo> = {}
+          resolvedAvatars = aData.avatars || {}
+          resolvedUserMap = {}
           if (aData.names) {
             Object.entries(aData.names).forEach(([k, v]) => {
               const uid = parseInt(k)
-              nm[uid] = { name: v as string, avatar_url: (aData.avatars || {})[k] }
+              resolvedUserMap[uid] = { name: v as string, avatar_url: resolvedAvatars[k] ?? undefined }
             })
           }
-          setUserMap(nm)
+          setAvatars(resolvedAvatars)
+          setUserMap(resolvedUserMap)
         }
       }
-    } finally { setLoading(false) }
-  }, [apiUrl])
+
+      if (fRes.ok && dRes.ok) {
+        writeDocumentsCache(
+          projectId,
+          "root",
+          {
+            folders: fList,
+            allDocuments: rawDocs,
+            documents: dList,
+            userMap: resolvedUserMap,
+            avatars: resolvedAvatars,
+            currentUserRole: resolvedRole,
+            projectTeams: resolvedTeams,
+          },
+          user?.user_id
+        )
+      }
+    } finally {
+      setLoading(false)
+      setIsSyncing(false)
+    }
+  }, [apiUrl, user?.user_id])
 
   useEffect(() => { fetchAll() }, [fetchAll])
 
@@ -347,7 +425,8 @@ export default function DocumentsPage() {
         setDragConfirmOpen(false)
         setMovingDoc(null)
         setMoveError("")
-        fetchAll()
+        invalidateProjectDocsCache()
+        fetchAll({ silent: true, forceRefresh: true })
       } else {
         const errData = await res.json()
         setMoveError(errData.detail || "Failed to move document.")
@@ -436,7 +515,9 @@ export default function DocumentsPage() {
         body: JSON.stringify({ name: newFolderName.trim(), allowed_team_ids: selectedTeamIds })
       })
       if (!res.ok) { const e = await res.json(); setFolderError(e.detail || "Failed"); return }
-      setCreateFolderOpen(false); setNewFolderName(""); setNewFolderTeams({}); fetchAll()
+      setCreateFolderOpen(false); setNewFolderName(""); setNewFolderTeams({})
+      invalidateProjectDocsCache()
+      fetchAll({ silent: true, forceRefresh: true })
     } catch { setFolderError("Something went wrong") }
   }
 
@@ -453,7 +534,8 @@ export default function DocumentsPage() {
       if (!res.ok) return
       setSelectedFolder(p => p ? { ...p, allowed_team_ids: selectedTeamIds } : p)
       setFolders(p => p.map(f => f.folder_id === selectedFolder.folder_id ? { ...f, allowed_team_ids: selectedTeamIds } : f))
-      fetchAll()
+      invalidateProjectDocsCache()
+      fetchAll({ silent: true, forceRefresh: true })
     } catch {}
   }
 
@@ -469,7 +551,8 @@ export default function DocumentsPage() {
       setRenameFolderOpen(false)
       if (selectedFolder?.folder_id === folderToRename.folder_id)
         setSelectedFolder(p => p ? { ...p, name: renameName.trim() } : p)
-      fetchAll()
+      invalidateProjectDocsCache()
+      fetchAll({ silent: true, forceRefresh: true })
     } catch {}
   }
 
@@ -482,7 +565,8 @@ export default function DocumentsPage() {
       })
       setDeleteFolderOpen(false)
       if (selectedFolder?.folder_id === folderToDelete.folder_id) { setSelectedFolder(null); setSelectedType(null) }
-      fetchAll()
+      invalidateProjectDocsCache()
+      fetchAll({ silent: true, forceRefresh: true })
     } catch {}
   }
 
@@ -498,7 +582,8 @@ export default function DocumentsPage() {
       })
       setDeleteDocOpen(false)
       if (selectedDoc?.document_id === docToDelete.document_id) { setSelectedDoc(null); setSelectedType(null) }
-      fetchAll()
+      invalidateProjectDocsCache()
+      fetchAll({ silent: true, forceRefresh: true })
     } catch {} finally { setDeleteDocLoading(false) }
   }
 
@@ -562,7 +647,8 @@ export default function DocumentsPage() {
         setSettingsError(e.detail || "Failed to save settings.")
         return
       }
-      fetchAll()
+      invalidateProjectDocsCache()
+      fetchAll({ silent: true, forceRefresh: true })
     } catch {
       setSettingsError("Something went wrong while saving settings.")
     } finally { setSettingsSaving(false) }
@@ -592,8 +678,9 @@ export default function DocumentsPage() {
       }
       setUploadVersionOpen(false)
       setUploadVerFile(null)
+      invalidateProjectDocsCache()
       fetchDocVersions(selectedDoc.document_id)
-      fetchAll()
+      fetchAll({ silent: true, forceRefresh: true })
       setUploadComplete(true)
     } catch {
       setUploadVerError("Something went wrong")
@@ -613,8 +700,9 @@ export default function DocumentsPage() {
       if (res.ok) {
         setPermDeleteOpen(false)
         setPermDeleteVersion(null)
+        invalidateProjectDocsCache()
         fetchDocVersions(selectedDoc.document_id)
-        fetchAll()
+        fetchAll({ silent: true, forceRefresh: true })
       }
     } catch {} finally {
       setPermDeleteLoading(false)
@@ -674,7 +762,7 @@ export default function DocumentsPage() {
         }
         return
       }
-      setUploadOpen(false); resetUpload(); fetchAll(); setUploadComplete(true)
+      setUploadOpen(false); resetUpload(); invalidateProjectDocsCache(); fetchAll({ silent: true, forceRefresh: true }); setUploadComplete(true)
     } catch { setUploadError("Something went wrong") } finally { setUploadLoading(false) }
   }
 
@@ -737,8 +825,14 @@ export default function DocumentsPage() {
         {/* Top bar — two rows so title is always above the search */}
         <div className={cn("flex flex-col border-b shrink-0", isDark ? "border-zinc-800 bg-[#0d0f14]" : "border-slate-200 bg-white")}>
           {/* Row 1: page title */}
-          <div className="flex items-center px-4 h-8">
+          <div className="flex items-center justify-between px-4 h-8">
             <h1 className={cn("text-base font-bold", isDark ? "text-white" : "text-slate-900")}>Documents</h1>
+            {isSyncing && !loading && (
+              <span className={cn("inline-flex items-center gap-1.5 text-[11px] font-medium", isDark ? "text-zinc-400" : "text-slate-500")}>
+                <RotateCw className="w-3 h-3 animate-spin" />
+                Syncing
+              </span>
+            )}
           </div>
           {/* Row 2: search + actions */}
           <div className="flex items-center gap-2 px-4 pb-2">
@@ -777,7 +871,10 @@ export default function DocumentsPage() {
 
         {/* Rows */}
         <div className="flex-1 overflow-y-auto">
-
+          {loading ? (
+            <DocumentsListSkeleton isDark={isDark} />
+          ) : (
+          <>
           {/* ── Folders ── */}
           {filteredFolders.map(folder => (
             <div key={`f-${folder.folder_id}`}
@@ -900,6 +997,8 @@ export default function DocumentsPage() {
               <FolderIcon className="w-10 h-10 mb-3 opacity-20" strokeWidth={1} />
               No files or folders yet.
             </div>
+          )}
+          </>
           )}
         </div>
       </div>
@@ -1166,7 +1265,11 @@ export default function DocumentsPage() {
                                       const res = await fetch(`${apiUrl}/documents/${selectedDoc.document_id}/activate/${v.version_number}`, {
                                         method: "POST", headers: { Authorization: `Bearer ${token}` }
                                       })
-                                      if (res.ok) fetchDocVersions(selectedDoc.document_id, true)
+                                      if (res.ok) {
+                                        invalidateProjectDocsCache()
+                                        fetchDocVersions(selectedDoc.document_id, true)
+                                        fetchAll({ silent: true, forceRefresh: true })
+                                      }
                                     } catch {}
                                   }}
                                   className="h-6 px-2.5 rounded bg-violet-600 hover:bg-violet-700 text-white font-semibold text-[10px] transition-colors shadow-sm active:scale-95"
@@ -1181,7 +1284,11 @@ export default function DocumentsPage() {
                                       const res = await fetch(`${apiUrl}/documents/${selectedDoc.document_id}/versions/${v.version_number}/delete`, {
                                         method: "PATCH", headers: { Authorization: `Bearer ${token}` }
                                       })
-                                      if (res.ok) fetchDocVersions(selectedDoc.document_id, true)
+                                      if (res.ok) {
+                                        invalidateProjectDocsCache()
+                                        fetchDocVersions(selectedDoc.document_id, true)
+                                        fetchAll({ silent: true, forceRefresh: true })
+                                      }
                                     } catch {}
                                   }}
                                   className="h-6 px-2.5 rounded bg-red-600/10 hover:bg-red-600/20 text-red-500 font-semibold text-[10px] transition-colors"
@@ -1200,7 +1307,11 @@ export default function DocumentsPage() {
                                       const res = await fetch(`${apiUrl}/documents/${selectedDoc.document_id}/versions/${v.version_number}/restore`, {
                                         method: "PATCH", headers: { Authorization: `Bearer ${token}` }
                                       })
-                                      if (res.ok) fetchDocVersions(selectedDoc.document_id, true)
+                                      if (res.ok) {
+                                        invalidateProjectDocsCache()
+                                        fetchDocVersions(selectedDoc.document_id, true)
+                                        fetchAll({ silent: true, forceRefresh: true })
+                                      }
                                     } catch {}
                                   }}
                                   className="h-6 px-2.5 rounded bg-green-600/10 hover:bg-green-600/20 text-green-500 font-semibold text-[10px] transition-colors"

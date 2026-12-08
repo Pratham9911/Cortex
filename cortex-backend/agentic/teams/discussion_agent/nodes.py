@@ -3,9 +3,9 @@ import json
 from dotenv import load_dotenv
 
 from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage
-from langchain_fireworks import ChatFireworks
 from langgraph.graph import END
 from langgraph.prebuilt import ToolNode
+from services.llm_factory import create_chat_llm
 
 from agentic.teams.discussion_agent.tools import (
     discussion_retrieval_agent_tool,
@@ -43,14 +43,16 @@ discussion_tools = [
     discussion_decision_agent_tool,
 ]
 
-discussion_llm_base = ChatFireworks(
-    model=os.getenv("MAIN_MODEL"),
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+discussion_llm_base = create_chat_llm(
     temperature=0,
-    reasoning_effort="low"
+    reasoning_effort="low",
 )
 
-discussion_llm = discussion_llm_base.bind_tools(discussion_tools)
+discussion_llm = create_chat_llm(
+    tools=discussion_tools,
+    temperature=0,
+    reasoning_effort="low",
+)
 discussion_tool_node = ToolNode(discussion_tools)
 
 

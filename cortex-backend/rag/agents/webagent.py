@@ -5,6 +5,7 @@ import json
 import requests
 from urllib.parse import urlparse
 from tinyfish import TinyFish
+from services.llm_factory import call_fireworks_chat_completion
 
 TINYFISH_API_KEY = os.getenv("TINYFISH_API_KEY1") or os.getenv("TINYFISH_API_KEY")
 
@@ -66,8 +67,6 @@ Return ONLY valid JSON.
 """
 
     payload = {
-        "model":
-            "accounts/fireworks/models/gpt-oss-120b",
         "temperature": 0,
         "max_tokens": 512,
         "messages": [
@@ -78,27 +77,14 @@ Return ONLY valid JSON.
         ]
     }
 
-    headers = {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "Authorization":
-            f"Bearer {FIREWORKS_API_KEY}"
-    }
     print("Entering analyze_search_results with payload:")
     if not FIREWORKS_API_KEY:
         print("Skipping web result analysis: FIREWORKS_API_KEY is not configured")
         return {"selected_indices": []}
 
     try:
-        response = requests.post(
-            "https://api.fireworks.ai/inference/v1/chat/completions",
-            headers=headers,
-            json=payload,
-            timeout=30
-        )
-        response.raise_for_status()
-        data = response.json()
-    except (requests.RequestException, ValueError) as exc:
+        data = call_fireworks_chat_completion(payload, timeout=30)
+    except Exception as exc:
         print(f"Web result analysis failed; using top search results: {exc}")
         return {"selected_indices": []}
 
@@ -236,13 +222,8 @@ Instructions:
 """
 
     payload = {
-        "model":
-            os.getenv("MAIN_MODEL"),
-
         "temperature": 0.2,
-
         "max_tokens": 2048,
-
         "messages": [
             {
                 "role": "user",
@@ -251,24 +232,10 @@ Instructions:
         ]
     }
 
-    headers = {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "Authorization":
-            f"Bearer {os.getenv('FIREWORKS_API_KEY')}"
-    }
-
-    response = requests.post(
-        "https://api.fireworks.ai/inference/v1/chat/completions",
-        headers=headers,
-        json=payload,
-        timeout=120
-    )
-
-    response.raise_for_status()
+    data = call_fireworks_chat_completion(payload, timeout=120)
 
     return (
-        response.json()
+        data
         ["choices"][0]
         ["message"]["content"]
         .strip()

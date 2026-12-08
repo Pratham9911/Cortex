@@ -1,6 +1,6 @@
 "use client"
 
-import { AlertCircle, Settings, Share2, Sparkles } from "lucide-react"
+import { AlertCircle } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { ActivityItem, HITLPermissionState, Message, PromptCard, ThinkingEvent } from "./types"
 import { AgentChatComposer } from "./agent-chat-composer"
@@ -14,7 +14,6 @@ type AgentChatMainProps = {
   prompts: PromptCard[]
   thinkingEvents: ThinkingEvent[]
   onSend: (text?: string, isAgentMode?: boolean) => void
-  onNewChat: () => void
   isThinking: boolean
   isPipelineRunning?: boolean
   isDark: boolean
@@ -74,7 +73,6 @@ export function AgentChatMain({
   prompts,
   thinkingEvents,
   onSend,
-  onNewChat,
   isThinking,
   isPipelineRunning = isThinking,
   isDark,
@@ -111,59 +109,10 @@ export function AgentChatMain({
           isDark ? "border-zinc-800" : "border-slate-200"
         )}
       >
-        <div className="flex items-center gap-2">
+        <div>
           <h1 className={cn("text-sm font-bold", isDark ? "text-white" : "text-[#090D1A]")}>
             Cortex AI
           </h1>
-          <span
-            className={cn(
-              "rounded-md border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide",
-              isDark
-                ? "border-zinc-800 text-zinc-400 bg-zinc-900"
-                : "border-slate-200 text-slate-500 bg-slate-50"
-            )}
-          >
-            Plus
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors",
-              isDark
-                ? "border-zinc-800 bg-[#161618] text-zinc-300 hover:bg-zinc-800"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            )}
-          >
-            <Settings className="size-3.5 text-slate-500 dark:text-zinc-400" />
-            <span>Configuration</span>
-          </button>
-          <button
-            type="button"
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold shadow-sm transition-colors",
-              isDark
-                ? "border-zinc-800 bg-[#161618] text-zinc-300 hover:bg-zinc-800"
-                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-            )}
-          >
-            <Share2 className="size-3.5 text-slate-500 dark:text-zinc-400" />
-            <span>Share</span>
-          </button>
-          <button
-            type="button"
-            onClick={onNewChat}
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all shadow-sm",
-              isDark
-                ? "bg-zinc-100 text-zinc-900 hover:bg-white"
-                : "bg-[#090D1A] text-white hover:bg-[#131b31]"
-            )}
-          >
-            <span>New Chat</span>
-            <Sparkles className="size-3.5 text-indigo-305 dark:text-indigo-400" />
-          </button>
         </div>
       </header>
 

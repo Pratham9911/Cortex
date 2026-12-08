@@ -1,7 +1,5 @@
 import json
 import os
-import urllib.request
-from langchain_fireworks import ChatFireworks
 
 from rag.agents.query_rewriter import rewrite_query
 # from rag.agents.answer_validator import validate_answer  # Disabled: extra token cost; re-enable when needed
@@ -10,18 +8,10 @@ from rag.retriever import hybrid_search_with_rerank
 from rag.generator import generate_answer_with_usage
 
 from rag.utils import format_chunks_for_debug
+from services.llm_factory import call_fireworks_chat_completion, create_chat_llm
 
-FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY")
-FIREWORKS_CHAT_COMPLETIONS_URL = (
-    "https://api.fireworks.ai/inference/v1/chat/completions"
-)
-FIREWORKS_MULTI_HOP_MODEL = os.getenv("MAIN_MODEL")
-FIREWORKS_NORMAL_MODEL = "accounts/fireworks/models/gpt-oss-120b"
-
-normal_llm = ChatFireworks(
-    model=FIREWORKS_NORMAL_MODEL,
+normal_llm = create_chat_llm(
     temperature=0,
-    api_key=FIREWORKS_API_KEY,
 )
 
 
@@ -173,7 +163,16 @@ def handle_web_search(query):
             "step": "web_fallback",
             "message": "Tavily web search unavailable or hit an error. Switching to manual web search..."
         }
-        yield from _run_manual_web_search(query)
+        try:
+            yield from _run_manual_web_search(query)
+        except Exception as exc:
+            print(f"[Web Search Fallback] Manual web search failed: {exc}")
+            yield {
+                "type": "final",
+                "intent": "web_search",
+                "answer": "Web search is currently unavailable for this part of the query.",
+                "sources": []
+            }
 
 
 def _context_to_text(context) -> str:
@@ -238,11 +237,7 @@ The goal is to be helpful and informative, not to reject the question simply bec
 Return only the final answer.
 """
     
-    if not FIREWORKS_API_KEY:
-        raise RuntimeError("FIREWORKS_API_KEY environment variable is required")
-
     payload = {
-        "model": FIREWORKS_MULTI_HOP_MODEL,
         "temperature": 0.2,
         "max_tokens": 4096,
         "messages": [
@@ -253,23 +248,9 @@ Return only the final answer.
         ]
     }
 
-    headers = {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {FIREWORKS_API_KEY}"
-    }
+    data = call_fireworks_chat_completion(payload, timeout=120)
 
-    request = urllib.request.Request(
-        FIREWORKS_CHAT_COMPLETIONS_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST"
-    )
-
-    with urllib.request.urlopen(request, timeout=120) as response:
-        data = json.loads(response.read().decode("utf-8"))
-
-    answer = data["choices"][0]["message"]["content"].strip()
+    answer = (data["choices"][0]["message"].get("content") or "").strip()
     usage = data.get("usage", {}) or {}
     input_tokens = usage.get("prompt_tokens", usage.get("input_tokens", 0)) or 0
     output_tokens = usage.get("completion_tokens", usage.get("output_tokens", 0)) or 0
@@ -464,8 +445,8 @@ def handle_multi_hop(
                 elif event.get("type") == "final":
                     subquery_answer = event.get("answer", "")
                     for chunk in event.get("chunks", []):
-                        document = chunk.get("document", {})
-                        chunk_info = chunk.get("chunk", {})
+                        document = chunk.get("document") or {}
+                        chunk_info = chunk.get("chunk") or {}
                         source_key = (
                             document.get("document_id"),
                             document.get("version"),

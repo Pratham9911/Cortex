@@ -26,6 +26,11 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/components/auth/protected-route";
+import { invalidateDashboardCache } from "@/lib/dashboard-cache";
+import {
+  invalidateAnalyticsCache,
+  invalidateReportCache,
+} from "@/lib/insights-cache";
 
 type Project = {
   project_id: number;
@@ -123,6 +128,9 @@ export default function ProjectSettingsContent() {
       if (!res.ok) throw new Error(data?.detail || "Could not update project name.");
 
       localStorage.setItem("selected_project_name", projectNameInput.trim());
+      invalidateDashboardCache(selectedProject.project_id);
+      invalidateAnalyticsCache();
+      invalidateReportCache(selectedProject.project_id);
       setSelectedProject((prev) => (prev ? { ...prev, name: projectNameInput.trim() } : null));
       setProjectMessage("Project name updated successfully.");
       // Fire storage event so sidebar/header updates project name
@@ -146,6 +154,9 @@ export default function ProjectSettingsContent() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "Could not delete project.");
 
+      invalidateDashboardCache(selectedProject.project_id);
+      invalidateAnalyticsCache();
+      invalidateReportCache(selectedProject.project_id);
       setDeleteOpen(false);
       clearSelectedProject();
     } catch (err) {
@@ -167,6 +178,9 @@ export default function ProjectSettingsContent() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || "Could not leave project.");
 
+      invalidateDashboardCache(selectedProject.project_id);
+      invalidateAnalyticsCache();
+      invalidateReportCache(selectedProject.project_id);
       setLeaveOpen(false);
       clearSelectedProject();
     } catch (err) {

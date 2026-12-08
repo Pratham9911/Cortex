@@ -24,6 +24,11 @@ import { useTheme } from "next-themes"
 import { useAuth } from "@/components/auth/protected-route"
 import { UserAvatarContents } from "@/components/teams/user-avatar-contents"
 import { ProjectMemberProfileDialog } from "@/components/teams/project-member-profile-dialog"
+import {
+  invalidateDashboardCache,
+  readDashboardCache,
+  writeDashboardCache,
+} from "@/lib/dashboard-cache"
 import { cn } from "@/lib/utils"
 
 type DashboardMember = {
@@ -276,8 +281,22 @@ export default function DashboardPage() {
       const token = localStorage.getItem("access_token") || localStorage.getItem("token")
       if (!token) {
         setDashboard(null)
+        setLoading(false)
         setError("Please sign in again to view this project dashboard.")
         return
+      }
+      const cached =
+        refreshIndex === 0
+          ? readDashboardCache<DashboardData>(
+              projectId,
+              taskRangeStart,
+              taskRangeEnd,
+              user?.user_id
+            )
+          : null
+
+      if (cached) {
+        setDashboard(cached)
       }
       setLoading(true)
       setError("")
@@ -295,10 +314,20 @@ export default function DashboardPage() {
         if (!response.ok) {
           throw new Error(typeof result?.detail === "string" ? result.detail : "Unable to load the project dashboard.")
         }
-        setDashboard(result as DashboardData)
+        const freshDashboard = result as DashboardData
+        setDashboard(freshDashboard)
+        writeDashboardCache(
+          projectId,
+          taskRangeStart,
+          taskRangeEnd,
+          freshDashboard,
+          user?.user_id
+        )
       } catch (loadError) {
         if (loadError instanceof Error && loadError.name === "AbortError") return
-        setDashboard(null)
+        if (!cached) {
+          setDashboard(null)
+        }
         setError(loadError instanceof Error ? loadError.message : "Unable to load the project dashboard.")
       } finally {
         if (!controller.signal.aborted) setLoading(false)
@@ -306,7 +335,7 @@ export default function DashboardPage() {
     }
     void loadDashboard()
     return () => controller.abort()
-  }, [projectId, projectLoading, refreshIndex, taskRangeStart, taskRangeEnd])
+  }, [projectId, projectLoading, refreshIndex, taskRangeStart, taskRangeEnd, user?.user_id])
 
   const chartData = useMemo(
     () => (dashboard?.task_activity ?? []).map((point) => ({ ...point, day_label: formatDay(point.date) })),
@@ -333,10 +362,19 @@ export default function DashboardPage() {
             </p>
           </div>
           {dashboard && (
-            <div className={cn("flex shrink-0 items-center gap-2 rounded-full border px-3 py-2 text-xs", isDark ? "border-white/10 bg-white/[0.03] text-zinc-300" : "border-slate-200 bg-slate-50 text-slate-600")}>
+            <button
+              type="button"
+              onClick={() => {
+                invalidateDashboardCache(projectId)
+                setRefreshIndex((current) => current + 1)
+              }}
+              title="Refresh project dashboard"
+              className={cn("flex shrink-0 items-center gap-2 rounded-full border px-3 py-2 text-xs transition-colors", isDark ? "border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]" : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100")}
+            >
               <span className={cn("size-2 rounded-full", loading ? "animate-pulse bg-zinc-400" : "bg-black dark:bg-white")} />
               {loading ? "Updating" : "Project overview"}
-            </div>
+              <RefreshCw className={cn("size-3 opacity-70", loading && "animate-spin")} />
+            </button>
           )}
         </div>
       </header>
@@ -346,7 +384,10 @@ export default function DashboardPage() {
           <span className="flex items-center gap-2"><AlertCircle className="size-4 shrink-0" />{error}</span>
           <button
             type="button"
-            onClick={() => setRefreshIndex((current) => current + 1)}
+            onClick={() => {
+              invalidateDashboardCache(projectId)
+              setRefreshIndex((current) => current + 1)
+            }}
             className="inline-flex shrink-0 items-center gap-2 font-semibold"
           >
             <RefreshCw className="size-3.5" /> Retry

@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertCircle,
   BarChart3,
@@ -21,6 +21,12 @@ import {
   YAxis,
 } from "recharts"
 import { useTheme } from "next-themes"
+import { useAuth } from "@/components/auth/protected-route"
+import {
+  invalidateReportCache,
+  readReportCache,
+  writeReportCache,
+} from "@/lib/insights-cache"
 import { cn } from "@/lib/utils"
 
 type RangePreset = "7" | "14" | "30" | "90" | "custom"
@@ -125,6 +131,7 @@ function ReportSkeleton({ isDark }: { isDark: boolean }) {
 
 export default function ReportsPage() {
   const { theme } = useTheme()
+  const { user } = useAuth()
   const isDark = theme === "dark"
   const [projectId, setProjectId] = useState("")
   const [report, setReport] = useState<ProjectReport | null>(null)
@@ -133,12 +140,15 @@ export default function ReportsPage() {
   const [startDate, setStartDate] = useState(() => dateDaysAgo(29))
   const [endDate, setEndDate] = useState(() => utcDateString(new Date()))
   const [projectLoading, setProjectLoading] = useState(true)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [refreshIndex, setRefreshIndex] = useState(0)
+  const forceRefreshRef = useRef(false)
 
   useEffect(() => {
-    setProjectId(localStorage.getItem("selected_project_id") ?? "")
+    const id = localStorage.getItem("selected_project_id") ?? ""
+    setProjectId(id)
+    if (!id) setLoading(false)
     setProjectLoading(false)
   }, [])
 
@@ -155,8 +165,19 @@ export default function ReportsPage() {
       setLoading(false)
       return
     }
+
+    const forceRefresh = forceRefreshRef.current
+    forceRefreshRef.current = false
+    const cached = !forceRefresh
+      ? readReportCache<ProjectReport>(projectId, startDate, endDate, user?.user_id)
+      : null
+    if (cached) {
+      setReport(cached)
+    } else {
+      setReport(null)
+    }
+
     const params = new URLSearchParams({ start_date: startDate, end_date: endDate })
-    setReport(null)
     setLoading(true)
     setError("")
     try {
@@ -172,15 +193,19 @@ export default function ReportsPage() {
       if (!response.ok) {
         throw new Error(typeof result?.detail === "string" ? result.detail : "Unable to load this project report.")
       }
-      setReport(result as ProjectReport)
+      const nextReport = result as ProjectReport
+      setReport(nextReport)
+      writeReportCache(projectId, startDate, endDate, nextReport, user?.user_id)
     } catch (fetchError) {
       if (fetchError instanceof Error && fetchError.name === "AbortError") return
       setError(fetchError instanceof Error ? fetchError.message : "Unable to load this project report.")
-      setReport(null)
+      if (!cached) {
+        setReport(null)
+      }
     } finally {
       if (!signal.aborted) setLoading(false)
     }
-  }, [endDate, projectId, startDate])
+  }, [endDate, projectId, startDate, user?.user_id])
 
   useEffect(() => {
     if (projectLoading) return
@@ -217,7 +242,7 @@ export default function ReportsPage() {
   const hasStorage = (report?.daily ?? []).some((item) => item.storage_used_mb > 0)
   const hasUsage = chartData.some((item) => item.chart_value > 0)
 
-  if (projectLoading) return <ReportSkeleton isDark={isDark} />
+  if (projectLoading || (loading && !report)) return <ReportSkeleton isDark={isDark} />
 
   return (
     <section className="mx-auto w-full max-w-[1440px] space-y-6 pb-8">
@@ -255,7 +280,11 @@ export default function ReportsPage() {
           </label>
           <button
             type="button"
-            onClick={() => setRefreshIndex((value) => value + 1)}
+            onClick={() => {
+              forceRefreshRef.current = true
+              invalidateReportCache(projectId || null)
+              setRefreshIndex((value) => value + 1)
+            }}
             aria-label="Refresh project report"
             title="Refresh project report"
             className={cn("grid size-10 place-items-center rounded-xl border transition-colors", isDark ? "border-white/10 text-zinc-300 hover:bg-white/5" : "border-slate-200 text-slate-600 hover:bg-slate-50")}
@@ -307,9 +336,9 @@ export default function ReportsPage() {
               <div className="sm:text-right">
                 <p className={cn("text-[10px] font-semibold uppercase tracking-[0.16em]", textSecondary)}>At period end</p>
                 <p className={cn("mt-1 text-3xl font-bold tabular-nums", isDark ? "text-white" : "text-slate-950")}>
-                  {loading ? "—" : formatStorage(report?.storage_end_mb ?? 0)}
+                  {loading && !report ? "—" : formatStorage(report?.storage_end_mb ?? 0)}
                 </p>
-                {!loading && (
+                {(!loading || report) && (
                   <p className={cn("mt-0.5 text-xs", storageChange > 0 ? "text-emerald-500" : storageChange < 0 ? "text-amber-500" : textSecondary)}>
                     {storageChange > 0 ? "+" : ""}{formatStorage(storageChange)} in selected period
                   </p>
@@ -389,19 +418,19 @@ export default function ReportsPage() {
                 {metric === "requests" ? (
                   <>
                     <p className={cn("text-xs font-medium", textSecondary)}>Total requests</p>
-                    <p className={cn("mt-1 text-xl font-semibold tabular-nums", isDark ? "text-white" : "text-slate-950")}>{loading ? "—" : formatCount(totals?.requests ?? 0)}</p>
+                    <p className={cn("mt-1 text-xl font-semibold tabular-nums", isDark ? "text-white" : "text-slate-950")}>{loading && !report ? "—" : formatCount(totals?.requests ?? 0)}</p>
                     <p className={cn("mt-1 text-xs", textSecondary)}>{formatCount(totals?.successful_requests ?? 0)} successful · {formatCount(totals?.failed_requests ?? 0)} failed</p>
                   </>
                 ) : metric === "cost" ? (
                   <>
                     <p className={cn("text-xs font-medium", textSecondary)}>Total cost</p>
-                    <p className={cn("mt-1 text-xl font-semibold tabular-nums", isDark ? "text-white" : "text-slate-950")}>{loading ? "—" : formatCurrency(totals?.total_cost ?? 0)}</p>
+                    <p className={cn("mt-1 text-xl font-semibold tabular-nums", isDark ? "text-white" : "text-slate-950")}>{loading && !report ? "—" : formatCurrency(totals?.total_cost ?? 0)}</p>
                     <p className={cn("mt-1 text-xs", textSecondary)}>{formatCurrency(totals?.input_cost ?? 0)} input · {formatCurrency(totals?.output_cost ?? 0)} output</p>
                   </>
                 ) : (
                   <>
                     <p className={cn("text-xs font-medium", textSecondary)}>{metric === "total_tokens" ? "Total tokens" : metric === "input_tokens" ? "Input tokens" : "Output tokens"}</p>
-                    <p className={cn("mt-1 text-xl font-semibold tabular-nums", isDark ? "text-white" : "text-slate-950")}>{loading ? "—" : formatCount(totals?.[metric] ?? 0)}</p>
+                    <p className={cn("mt-1 text-xl font-semibold tabular-nums", isDark ? "text-white" : "text-slate-950")}>{loading && !report ? "—" : formatCount(totals?.[metric] ?? 0)}</p>
                   </>
                 )}
               </div>

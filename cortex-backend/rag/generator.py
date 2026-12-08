@@ -1,18 +1,12 @@
 # 
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
-from langchain_fireworks import ChatFireworks
 import os
 
+from services.llm_factory import create_chat_llm
 
-FIREWORKS_GENERATOR_MODEL = "accounts/fireworks/models/gpt-oss-120b" 
-# FIREWORKS_GENERATOR_MODEL = os.getenv("MAIN_MODEL")
-
-
-generator_llm = ChatFireworks(
-    model=FIREWORKS_GENERATOR_MODEL,
+generator_llm = create_chat_llm(
     temperature=0,
-    api_key=os.getenv("FIREWORKS_API_KEY")
 )
 
 

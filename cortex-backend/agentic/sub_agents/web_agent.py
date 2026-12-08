@@ -4,9 +4,10 @@ import re
 from dotenv import load_dotenv
 
 from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage
-from langchain_fireworks import ChatFireworks
 from langgraph.graph import StateGraph, START, END
 from langgraph.prebuilt import ToolNode
+
+from services.llm_factory import create_chat_llm
 
 from agentic.tools import web_search
 from agentic.state.web_state import WebSearchState
@@ -32,22 +33,19 @@ SYSTEM_PROMPT = SystemMessage(
 )
 
 
-# LLM with tools — used for iterative web search
-web_llm_with_tools = ChatFireworks(
-    model=os.getenv("MAIN_MODEL"),
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+tools = [web_search]
+
+# LLM with tools — used for iterative web search (MAIN_MODEL -> MAIN_MODEL2 fallback)
+web_llm = create_chat_llm(
+    tools=tools,
     temperature=0,
 )
 
 # LLM without tools — used for forced synthesis (graph-level enforcement)
-web_llm_base = ChatFireworks(
-    model=os.getenv("MAIN_MODEL"),
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+web_llm_base = create_chat_llm(
     temperature=0,
 )
 
-tools = [web_search]
-web_llm = web_llm_with_tools.bind_tools(tools)
 web_tool_node = ToolNode(tools)
 
 

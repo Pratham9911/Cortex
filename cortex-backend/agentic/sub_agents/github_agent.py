@@ -4,8 +4,8 @@ from typing import Optional, List, Dict, Any
 from dotenv import load_dotenv
 
 from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage
-from langchain_fireworks import ChatFireworks
 from langgraph.graph import StateGraph, START, END
+from services.llm_factory import create_chat_llm
 
 from database import SessionLocal
 from agentic.github.github_service import (
@@ -38,10 +38,9 @@ SYSTEM_PROMPT = SystemMessage(
 )
 
 
-def get_github_llm():
-    return ChatFireworks(
-        model=os.getenv("MAIN_MODEL"),
-        api_key=os.getenv("FIREWORKS_API_KEY"),
+def get_github_llm(tools=None):
+    return create_chat_llm(
+        tools=tools,
         temperature=0,
     )
 
@@ -164,7 +163,7 @@ async def run_github_agent(
                 tool_risk_map[raw] = risk
                 tool_risk_map[clean] = risk
 
-            llm = get_github_llm().bind_tools(selected_tools)
+            llm = get_github_llm(tools=selected_tools)
 
         if event_callback and not pending_run:
             event_callback("agent_started", agent="github_agent", goal=query)

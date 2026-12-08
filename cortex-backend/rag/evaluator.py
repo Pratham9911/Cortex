@@ -15,12 +15,9 @@ from pathlib import Path
 from sqlalchemy import text
 from rag.generator import generate_answer
 from rag.retriever import hybrid_search ,hybrid_search_with_rerank
+from services.llm_factory import call_fireworks_chat_completion
 
 FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY")
-FIREWORKS_CHAT_COMPLETIONS_URL = (
-    "https://api.fireworks.ai/inference/v1/chat/completions"
-)
-FIREWORKS_GENERATOR_MODEL = os.getenv("MAIN_MODEL")
 
 # ==========================================================
 # Helpers
@@ -368,7 +365,6 @@ return only a vaild json
         raise RuntimeError("FIREWORKS_API_KEY environment variable is required")
 
     payload = {
-        "model": FIREWORKS_GENERATOR_MODEL,
         "messages": [
             {
                 "role": "user",
@@ -378,21 +374,7 @@ return only a vaild json
         "temperature": 0
     }
 
-    headers = {
-        "Accept": "application/json",
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {FIREWORKS_API_KEY}"
-    }
-
-    request = urllib.request.Request(
-        FIREWORKS_CHAT_COMPLETIONS_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers=headers,
-        method="POST"
-    )
-
-    with urllib.request.urlopen(request, timeout=60) as response:
-        response_data = json.loads(response.read().decode("utf-8"))
+    response_data = call_fireworks_chat_completion(payload, timeout=60)
 
     content = response_data["choices"][0]["message"]["content"]
 

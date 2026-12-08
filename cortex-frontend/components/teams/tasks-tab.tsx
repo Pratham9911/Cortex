@@ -13,6 +13,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
 import { UserAvatarContents } from "@/components/teams/user-avatar-contents"
+import { invalidateDashboardCache } from "@/lib/dashboard-cache"
 
 type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE"
 type Priority = "LOW" | "MEDIUM" | "HIGH"
@@ -206,6 +207,7 @@ export function TasksTab({ isDark, members = [], teamId, canManage = false, init
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data?.detail || "Could not update task status")
       setTasks((current) => current.map((item) => item.id === taskId ? fromApiTask(data.task) : item))
+      invalidateDashboardCache(projectId)
       setTaskError("")
     } catch (error) { setTaskError(error instanceof Error ? error.message : "Could not update task status") }
   }
@@ -252,6 +254,7 @@ export function TasksTab({ isDark, members = [], teamId, canManage = false, init
       if (!response.ok) throw new Error(data?.detail || "Could not save task")
       const savedTask = fromApiTask(data.task)
       setTasks((current) => editingTaskId ? current.map((item) => item.id === savedTask.id ? savedTask : item) : [...current, savedTask])
+      invalidateDashboardCache(projectId)
       setDraftTitle(""); setDraftDescription(""); setDraftPriority("MEDIUM"); setDraftDueDate(""); setDraftAssignees([]); setDraftTags([]); setDraftTag(""); setDraftSubtasks([]); setDraftSubtask(""); setMemberQuery(""); setCreateAttempted(false); setEditingTaskId(null); setNewTaskStatus(null); setSelectedTaskId(savedTask.id); setTaskError("")
     } catch (error) { setTaskError(error instanceof Error ? error.message : "Could not save task") }
   }
@@ -275,6 +278,7 @@ export function TasksTab({ isDark, members = [], teamId, canManage = false, init
       const response = await fetch(taskUrl(projectId, `/${task.id}`), { method: "DELETE", headers: { Authorization: `Bearer ${token}` } })
       if (!response.ok) { const data = await response.json().catch(() => ({})); throw new Error(data?.detail || "Could not delete task") }
       setTasks((current) => current.filter((item) => item.id !== task.id))
+      invalidateDashboardCache(projectId)
       setSelectedTaskId(null)
       setDeleteConfirm(false)
       setTaskError("")
@@ -287,6 +291,7 @@ export function TasksTab({ isDark, members = [], teamId, canManage = false, init
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data?.detail || "Could not update subtask")
       setTasks((current) => current.map((item) => item.id === task.id ? fromApiTask(data.task) : item))
+      invalidateDashboardCache(projectId)
       setTaskError("")
     } catch (error) { setTaskError(error instanceof Error ? error.message : "Could not update subtask") }
   }

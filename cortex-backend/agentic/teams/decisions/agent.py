@@ -13,12 +13,12 @@ import json
 from dotenv import load_dotenv
 
 from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage
-from langchain_fireworks import ChatFireworks
 from langgraph.graph import StateGraph, START, END
 from langgraph.prebuilt import ToolNode
 
 from agentic.teams.decisions.tools import store_decision_tool, search_decisions_tool
 from agentic.teams.decisions.state import DecisionAgentState
+from services.llm_factory import create_chat_llm
 
 load_dotenv()
 
@@ -47,14 +47,16 @@ DECISION_SYSTEM_PROMPT = SystemMessage(
 
 decision_tools = [store_decision_tool, search_decisions_tool]
 
-decision_llm_base = ChatFireworks(
-    model=os.getenv("MAIN_MODEL", "accounts/fireworks/models/qwen2p5-coder-32b-instruct"),
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+decision_llm_base = create_chat_llm(
     temperature=0,
-    reasoning_effort="none"
+    reasoning_effort="none",
 )
 
-decision_llm = decision_llm_base.bind_tools(decision_tools)
+decision_llm = create_chat_llm(
+    tools=decision_tools,
+    temperature=0,
+    reasoning_effort="none",
+)
 decision_tool_node = ToolNode(decision_tools)
 
 

@@ -12,6 +12,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
+import { invalidateDashboardCache } from "@/lib/dashboard-cache"
+import {
+  invalidateAnalyticsCache,
+  invalidateReportCache,
+} from "@/lib/insights-cache"
 
 export type InboxMessage = {
   message_id: number
@@ -160,6 +165,11 @@ export function useInboxController({ apiUrl, onInviteHandled }: InboxControllerO
       }
 
       const nextStatus = action === "accept" ? "accepted" : "rejected"
+      if (action === "accept") {
+        invalidateDashboardCache(message.related_project_id)
+        invalidateAnalyticsCache()
+        invalidateReportCache(message.related_project_id)
+      }
       setMessages((current) =>
         current.map((item) =>
           item.message_id === message.message_id ? { ...item, status: nextStatus } : item

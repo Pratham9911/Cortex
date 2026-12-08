@@ -4,9 +4,10 @@ import re
 from dotenv import load_dotenv
 
 from langchain_core.messages import ToolMessage, AIMessage, HumanMessage, SystemMessage
-from langchain_fireworks import ChatFireworks
 from langgraph.graph import END
 from langgraph.prebuilt import ToolNode
+
+from services.llm_factory import create_chat_llm
 
 from agentic.tools import calculator, web_agent_tool, retrieval_agent_tool, github_agent_tool, gmail_agent_tool
 from agentic.state.main_state import AnswerState
@@ -41,23 +42,20 @@ load_dotenv()
 # At max 5 tool iterations; on the 6th iteration force final synthesis of collected findings
 MAX_ITERATIONS = 6
 
-# LLM with tools — used for iterative reasoning and tool invocation
-llm_with_tools = ChatFireworks(
-    model=os.getenv("MAIN_MODEL"),
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+tools = [web_agent_tool, retrieval_agent_tool, github_agent_tool, gmail_agent_tool]
+
+# LLM with tools — used for iterative reasoning and tool invocation (MAIN_MODEL -> MAIN_MODEL2 fallback)
+llm = create_chat_llm(
+    tools=tools,
     temperature=0,
     reasoning_effort="low",
 )
 
 # LLM without tools — used for forced synthesis (graph-level enforcement)
-llm_base = ChatFireworks(
-    model=os.getenv("MAIN_MODEL"),
-    api_key=os.getenv("FIREWORKS_API_KEY"),
+llm_base = create_chat_llm(
     temperature=0,
 )
 
-tools = [web_agent_tool, retrieval_agent_tool, github_agent_tool, gmail_agent_tool]
-llm = llm_with_tools.bind_tools(tools)
 tool_node = ToolNode(tools)
 
 

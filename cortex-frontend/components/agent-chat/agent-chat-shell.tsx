@@ -16,6 +16,10 @@ import {
   updateChatTitle,
 } from "@/lib/ai-agent"
 import { cn } from "@/lib/utils"
+import {
+  invalidateAnalyticsCache,
+  invalidateReportCache,
+} from "@/lib/insights-cache"
 import { AgentChatMain } from "./agent-chat-main"
 import { AgentChatSidebar } from "./agent-chat-sidebar"
 import { PROMPT_POOLS } from "./mock-data"
@@ -723,9 +727,13 @@ export function AgentChatShell() {
 
         await refreshChats()
         await refreshAiQuota()
+        invalidateAnalyticsCache()
+        invalidateReportCache(projectId)
 
       } catch (error) {
         await refreshAiQuota()
+        invalidateAnalyticsCache()
+        invalidateReportCache(projectId)
         if (error instanceof Error && error.name === "AbortError") {
           const cancelledMessage = optimisticAssistantMessage(
             "⚠️ *Execution stopped by user.*",
@@ -960,6 +968,8 @@ export function AgentChatShell() {
         setAgentActivities([])
         agentActivitiesRef.current = []
         await refreshAiQuota()
+        invalidateAnalyticsCache()
+        invalidateReportCache(projectId)
       }
     },
     [activeChat, aiQuota, hitlPermission, refreshAiQuota, refreshChats, replaceChatMessages]
@@ -988,7 +998,6 @@ export function AgentChatShell() {
         prompts={PROMPT_POOLS[promptPoolIndex]}
         thinkingEvents={isActiveChatThinking ? thinkingEvents : []}
         onSend={(text, forceIsAgent) => void handleSend(text, forceIsAgent)}
-        onNewChat={handleNewChat}
         isThinking={isActiveChatThinking}
         isPipelineRunning={isThinking}
         isDark={isDark}

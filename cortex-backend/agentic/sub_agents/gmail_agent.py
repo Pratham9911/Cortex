@@ -50,6 +50,7 @@ from agentic.gmail.gmail_service import get_gmail_service, load_gmail_tool_confi
 from agentic.gmail.tools import GMAIL_TOOL_IMPLS
 from agentic.sub_agents.base import SubAgentEventCallback, SubAgentResult
 from database import SessionLocal
+from services.llm_factory import create_chat_llm
 
 load_dotenv()
 
@@ -232,10 +233,9 @@ _TOOL_SCHEMAS: dict[str, StructuredTool] = {
 # LLM factory
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _get_gmail_llm() -> ChatFireworks:
-    return ChatFireworks(
-        model=os.getenv("MAIN_MODEL"),
-        api_key=os.getenv("FIREWORKS_API_KEY"),
+def _get_gmail_llm(tools=None):
+    return create_chat_llm(
+        tools=tools,
         temperature=0,
     )
 
@@ -556,7 +556,7 @@ async def run_gmail_agent(
                     "output_tokens": 0,
                 }
 
-            llm = _get_gmail_llm().bind_tools(enabled_schemas)
+            llm = _get_gmail_llm(tools=enabled_schemas)
 
         # ── Emit agent started ─────────────────────────────────────────────────
         if event_callback and not pending_run:

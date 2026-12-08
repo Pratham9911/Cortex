@@ -24,6 +24,7 @@ import {
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/components/auth/protected-route"
 import { UserAvatarContents } from "@/components/teams/user-avatar-contents"
+import { invalidateDashboardCache } from "@/lib/dashboard-cache"
 
 type Team = {
   team_id: number
@@ -268,6 +269,7 @@ export default function TeamsPage() {
       setTeamName("")
       setTeamDescription("")
       setTeamTags("")
+      invalidateDashboardCache(projectId)
       await fetchTeams()
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create team.")

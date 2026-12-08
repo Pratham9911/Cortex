@@ -1,15 +1,10 @@
 import os
 import json
 
-from langchain_fireworks import ChatFireworks
+from services.llm_factory import create_chat_llm
 
-FIREWORKS_API_KEY = os.getenv("FIREWORKS_API_KEY")
-MAIN_MODEL = os.getenv("MAIN_MODEL", "accounts/fireworks/models/gpt-oss-120b")
-
-client = ChatFireworks(
-    model=MAIN_MODEL,
+client = create_chat_llm(
     temperature=0,
-    api_key=FIREWORKS_API_KEY,
 )
 
 

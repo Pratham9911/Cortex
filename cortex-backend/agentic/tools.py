@@ -276,15 +276,10 @@ async def summarize_tool_output(query: str, answer: str, threshold: int = LARGE_
     print(f"[web_search] Output length ({answer_len} chars) > threshold ({threshold} chars) -> Summarizing with Fireworks LLM...")
 
     try:
-        # pyrefly: ignore [missing-import]
-        from langchain_fireworks import ChatFireworks
         from langchain_core.messages import HumanMessage
+        from services.llm_factory import create_chat_llm
 
-        llm = ChatFireworks(
-            model=os.getenv("MAIN_MODEL"),
-            api_key=os.getenv("FIREWORKS_API_KEY"),
-            temperature=0,
-        )
+        llm = create_chat_llm(temperature=0)
 
         prompt = (
             f"Synthesize and summarize the following web search text "

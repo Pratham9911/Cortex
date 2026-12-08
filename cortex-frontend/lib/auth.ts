@@ -1,4 +1,5 @@
 import { supabase } from "@/lib/supabase"
+import { clearAllBrowserCache } from "@/lib/browser-cache"
 
 /**
  * Decode a JWT payload without an external library to read the `exp` field.
@@ -31,6 +32,7 @@ export function wipeLocalSession() {
   if (typeof window === "undefined") return
   localStorage.removeItem("access_token")
   localStorage.removeItem("token_type")
+  clearAllBrowserCache()
 }
 
 /**

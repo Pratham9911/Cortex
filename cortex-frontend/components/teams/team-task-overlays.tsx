@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
 import { UserAvatarContents } from "@/components/teams/user-avatar-contents"
+import { invalidateDashboardCache } from "@/lib/dashboard-cache"
 
 export type TaskStatus = "TODO" | "IN_PROGRESS" | "DONE"
 export type Priority = "LOW" | "MEDIUM" | "HIGH"
@@ -258,6 +259,7 @@ export function TeamTaskOverlays({
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data?.detail || "Could not save task")
       const savedTask = fromApiTask(data.task)
+      invalidateDashboardCache(projectId)
       onTaskSaved(savedTask)
       onEditorOpenChange(false)
       setTaskError("")
@@ -274,6 +276,7 @@ export function TeamTaskOverlays({
         const data = await response.json().catch(() => ({}))
         throw new Error(data?.detail || "Could not delete task")
       }
+      invalidateDashboardCache(projectId)
       onTaskDeleted(task.id)
       setDeleteConfirm(false)
       setTaskError("")
@@ -292,6 +295,7 @@ export function TeamTaskOverlays({
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(data?.detail || "Could not update subtask")
+      invalidateDashboardCache(projectId)
       onTaskSaved(fromApiTask(data.task))
       setTaskError("")
     } catch (error) {

@@ -1,4 +1,5 @@
 import time
+import traceback
 import asyncio
 import threading
 from uuid import uuid4
@@ -1032,6 +1033,8 @@ async def _run_chat_workflow(
             execution.emit("event: done\ndata: complete\n\n")
 
     except Exception as e:
+        print(f"[ChatWorkflow Error] chat_id={chat_id}: {e}")
+        traceback.print_exc()
         bg_db.rollback()
         fallback_answer = (
             "I ran into an error while generating this answer. "

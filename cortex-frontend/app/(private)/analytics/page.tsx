@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Activity,
   AlertCircle,
@@ -20,6 +20,12 @@ import {
   type BarProps,
 } from "recharts"
 import { useTheme } from "next-themes"
+import { useAuth } from "@/components/auth/protected-route"
+import {
+  invalidateAnalyticsCache,
+  readAnalyticsCache,
+  writeAnalyticsCache,
+} from "@/lib/insights-cache"
 import { cn } from "@/lib/utils"
 
 type Metric =
@@ -243,6 +249,7 @@ function AnalyticsSkeleton({ isDark }: { isDark: boolean }) {
 
 export default function AnalyticsPage() {
   const { theme } = useTheme()
+  const { user } = useAuth()
   const isDark = theme === "dark"
   const [metric, setMetric] = useState<Metric>("total_tokens")
   const [rangePreset, setRangePreset] = useState<RangePreset>("14")
@@ -253,6 +260,7 @@ export default function AnalyticsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [refreshIndex, setRefreshIndex] = useState(0)
+  const forceRefreshRef = useRef(false)
 
   const fetchAnalytics = useCallback(async (signal: AbortSignal) => {
     const token = localStorage.getItem("access_token") || localStorage.getItem("token")
@@ -261,6 +269,17 @@ export default function AnalyticsPage() {
       setAnalytics(null)
       setLoading(false)
       return
+    }
+
+    const forceRefresh = forceRefreshRef.current
+    forceRefreshRef.current = false
+    const cached = !forceRefresh
+      ? readAnalyticsCache<AnalyticsData>(selectedProject, startDate, endDate, user?.user_id)
+      : null
+    if (cached) {
+      setAnalytics(cached)
+    } else {
+      setAnalytics(null)
     }
 
     const params = new URLSearchParams({ start_date: startDate, end_date: endDate })
@@ -285,15 +304,19 @@ export default function AnalyticsPage() {
             : "Unable to load usage analytics."
         )
       }
-      setAnalytics(result as AnalyticsData)
+      const nextAnalytics = result as AnalyticsData
+      setAnalytics(nextAnalytics)
+      writeAnalyticsCache(selectedProject, startDate, endDate, nextAnalytics, user?.user_id)
     } catch (fetchError) {
       if (fetchError instanceof Error && fetchError.name === "AbortError") return
       setError(fetchError instanceof Error ? fetchError.message : "Unable to load usage analytics.")
-      setAnalytics(null)
+      if (!cached) {
+        setAnalytics(null)
+      }
     } finally {
       if (!signal.aborted) setLoading(false)
     }
-  }, [endDate, selectedProject, startDate])
+  }, [endDate, selectedProject, startDate, user?.user_id])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -426,7 +449,11 @@ export default function AnalyticsPage() {
           </label>
           <button
             type="button"
-            onClick={() => setRefreshIndex((value) => value + 1)}
+            onClick={() => {
+              forceRefreshRef.current = true
+              invalidateAnalyticsCache()
+              setRefreshIndex((value) => value + 1)
+            }}
             aria-label="Refresh analytics"
             title="Refresh analytics"
             className={cn("grid size-10 place-items-center rounded-xl border transition-colors", isDark ? "border-white/10 text-zinc-300 hover:bg-white/5" : "border-slate-200 text-slate-600 hover:bg-slate-50")}
@@ -491,13 +518,13 @@ export default function AnalyticsPage() {
               {metric === "requests" ? "Requests" : metricLabel}
             </p>
             <p className={cn("mt-1 text-3xl font-bold tabular-nums", isDark ? "text-white" : "text-slate-950")}>
-              {loading
+              {loading && !analytics
                 ? "—"
                 : isCostMetric
                   ? formatCurrency(contributionTotal)
                   : formatCount(contributionTotal)}
             </p>
-            {!loading && (
+            {(!loading || analytics) && (
               <p className={cn("mt-0.5 text-xs", secondaryTextClass)}>
                 {formatMetricValue(contributionTotal, metric)}
                 {metric === "requests" ? " requests" : isCostMetric ? " USD" : " tokens"}
