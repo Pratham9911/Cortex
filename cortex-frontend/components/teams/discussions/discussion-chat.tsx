@@ -23,6 +23,7 @@ import { ReactionDetailsDialog } from "./reaction-details-dialog"
 import { ReplyPreviewBar } from "./reply-preview-bar"
 import type { ChatMessage, DiscussionItem, WsChatEvent } from "./types"
 import { cn } from "@/lib/utils"
+import { getValidAccessToken, refreshSessionSafely } from "@/lib/auth"
 import {
   invalidateAnalyticsCache,
   invalidateReportCache,
@@ -51,7 +52,7 @@ export function DiscussionChat({
   onOpenMemberDetails?: (member: { user_id: number; name?: string; avatar_url?: string } | number) => void
 }) {
   const { user } = useAuth()
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL!
+  const apiUrl = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "")
   const isAdmin = userRole === "admin"
 
   const getAuthToken = () => {
@@ -356,125 +357,371 @@ export function DiscussionChat({
     }
   }, [messages])
 
-  // WebSocket Connection Lifecycle — with auto-reconnect
+  // Silent catch-up sync after reconnect so no messages are missed across gaps
+  const syncLatestMessages = useCallback(async () => {
+    if (!activeDiscussion || !teamId) return
+    const token = (await getValidAccessToken()) || getAuthToken()
+    const projectId = getProjectId()
+    if (!token) return
+
+    try {
+      const res = await fetch(
+        `${apiUrl}/projects/${projectId}/teams/${teamId}/discussions/${activeDiscussion.id}/messages?limit=${MESSAGES_PAGE_SIZE}`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" }
+      )
+      if (!res.ok) return
+      const data = await res.json()
+      const latestMsgs: ChatMessage[] = data.messages || []
+      if (latestMsgs.length === 0) return
+
+      setMessages((prev) => {
+        if (prev.length === 0) return latestMsgs
+        const latestById = new Map(latestMsgs.map((m) => [m.id, m]))
+        const merged = prev
+          .filter(
+            (m) =>
+              !(
+                m.id < 0 &&
+                latestMsgs.some(
+                  (srv) => srv.sender_id === m.sender_id && srv.content === m.content
+                )
+              )
+          )
+          .map((m) => latestById.get(m.id) ?? m)
+
+        const seen = new Set(merged.map((m) => m.id))
+        for (const srv of latestMsgs) {
+          if (!seen.has(srv.id)) merged.push(srv)
+        }
+        return merged.sort((a, b) => a.id - b.id)
+      })
+    } catch {
+      // Ignore background sync failures
+    }
+  }, [activeDiscussion?.id, apiUrl, teamId])
+
+  // Real-time Connection Lifecycle:
+  // 1) WebSocket with 20s heartbeat + fresh Supabase token refresh
+  // 2) Automatic live SSE stream fallback when proxy/firewall rejects WebSockets (e.g. HTTP 404)
+  // 3) Auto-reconnect on network/tab wake so discussions stay Connected
   const reconnectAttemptsRef = useRef(0)
+  const wsHandshakeFailuresRef = useRef(0)
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const MAX_RECONNECT_ATTEMPTS = 5
+  const heartbeatTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const sseAbortRef = useRef<AbortController | null>(null)
+  const hasConnectedOnceRef = useRef(false)
 
   useEffect(() => {
-    if (!activeDiscussion) return
+    if (!activeDiscussion || !teamId) return
 
     let cancelled = false
     reconnectAttemptsRef.current = 0
+    wsHandshakeFailuresRef.current = 0
+    hasConnectedOnceRef.current = false
+    const projectId = getProjectId()
 
-    const connectWebSocket = () => {
+    const clearTimers = () => {
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current)
+        reconnectTimerRef.current = null
+      }
+      if (heartbeatTimerRef.current) {
+        clearInterval(heartbeatTimerRef.current)
+        heartbeatTimerRef.current = null
+      }
+    }
+
+    const handleRealtimePayload = (payload: WsChatEvent) => {
+      if (!payload || !payload.event) return
+      if (payload.event === "pong" || payload.event === "connected") return
+
+      if (payload.event === "ai_quota_error") {
+        const message =
+          typeof payload.detail === "string"
+            ? payload.detail
+            : payload.detail.message || "Your daily AI limit has been reached."
+        setAiQuotaError(message)
+        void refreshAiQuota()
+        return
+      }
+      if (payload.event === "cortex_thinking") {
+        if (payload.status) {
+          setCortexThinkingStatus(payload.status)
+          setCortexAgentName(payload.agent_name || null)
+        } else {
+          setCortexThinkingStatus(null)
+          setCortexAgentName(null)
+          void refreshAiQuota()
+          invalidateAnalyticsCache()
+          invalidateReportCache(getProjectId())
+        }
+        return
+      }
+
+      if ("message" in payload && payload.message) {
+        const incoming = payload.message
+        if (incoming.discussion_id !== activeDiscussion.id) return
+
+        if (incoming.is_ai_message || incoming.sender_id === null || incoming.sender_id === -1) {
+          setCortexThinkingStatus(null)
+          setCortexAgentName(null)
+          void refreshAiQuota()
+          invalidateAnalyticsCache()
+          invalidateReportCache(getProjectId())
+        }
+
+        setMessages((prev) => {
+          if (payload.event === "new_message") {
+            if (prev.some((m) => m.id === incoming.id)) return prev
+            const withoutOptimistic = prev.filter(
+              (m) =>
+                !(
+                  m.id < 0 &&
+                  m.sender_id === incoming.sender_id &&
+                  m.content === incoming.content
+                )
+            )
+            return [...withoutOptimistic, incoming]
+          }
+          if (
+            payload.event === "edit_message" ||
+            payload.event === "delete_message" ||
+            payload.event === "reaction_update" ||
+            payload.event === "proposal_updated"
+          ) {
+            return prev.map((m) => (m.id === incoming.id ? incoming : m))
+          }
+          return prev
+        })
+      }
+    }
+
+    const scheduleReconnect = (fn: () => void) => {
       if (cancelled) return
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current)
+      const delay = Math.min(1000 * Math.pow(1.6, reconnectAttemptsRef.current), 15000)
+      reconnectAttemptsRef.current += 1
+      reconnectTimerRef.current = setTimeout(fn, delay)
+    }
 
-      // Always read the latest token on each (re)connect attempt
-      const token = getAuthToken()
+    const connectSseFallback = async () => {
+      if (cancelled) return
+      clearTimers()
+      sseAbortRef.current?.abort()
+      const controller = new AbortController()
+      sseAbortRef.current = controller
+
+      let token = (await getValidAccessToken()) || getAuthToken()
       if (!token) {
+        token = await refreshSessionSafely()
+      }
+      if (!token || cancelled) {
         setSocketStatus("error")
         return
       }
 
-      const rawApiUrl = process.env.NEXT_PUBLIC_API_URL!
+      setSocketStatus("connecting")
+      const sseUrl = `${apiUrl}/projects/${projectId}/teams/${teamId}/discussions/${activeDiscussion.id}/events`
+
+      try {
+        const response = await fetch(sseUrl, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "text/event-stream",
+          },
+          cache: "no-store",
+          signal: controller.signal,
+        })
+
+        if (!response.ok || !response.body) {
+          if (response.status === 401) {
+            await refreshSessionSafely()
+          }
+          throw new Error(`SSE stream failed (${response.status})`)
+        }
+
+        reconnectAttemptsRef.current = 0
+        setSocketStatus("connected")
+        if (hasConnectedOnceRef.current) {
+          void syncLatestMessages()
+        }
+        hasConnectedOnceRef.current = true
+
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ""
+
+        while (!cancelled) {
+          const { done, value } = await reader.read()
+          if (done) break
+
+          buffer += decoder.decode(value, { stream: true })
+          const chunks = buffer.split("\n\n")
+          buffer = chunks.pop() || ""
+
+          for (const chunk of chunks) {
+            const dataLines = chunk
+              .split("\n")
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trimStart())
+            if (dataLines.length === 0) continue
+
+            const raw = dataLines.join("\n")
+            if (!raw) continue
+            try {
+              const payload: WsChatEvent = JSON.parse(raw)
+              handleRealtimePayload(payload)
+            } catch (err) {
+              console.error("SSE Parse error:", err)
+            }
+          }
+        }
+
+        if (!cancelled) {
+          setSocketStatus("disconnected")
+          scheduleReconnect(() => void connectSseFallback())
+        }
+      } catch (err) {
+        if (cancelled || (err instanceof Error && err.name === "AbortError")) return
+        setSocketStatus("disconnected")
+        scheduleReconnect(() => void connectSseFallback())
+      }
+    }
+
+    const connectWebSocket = async () => {
+      if (cancelled) return
+      clearTimers()
+      sseAbortRef.current?.abort()
+
+      let token = (await getValidAccessToken()) || getAuthToken()
+      if (!token) {
+        token = await refreshSessionSafely()
+      }
+      if (!token || cancelled) {
+        setSocketStatus("error")
+        return
+      }
+
       const wsUrl =
-        rawApiUrl.replace(/^http/, "ws") +
+        apiUrl.replace(/^http/, "ws") +
         `/ws/discussions/${activeDiscussion.id}?token=${encodeURIComponent(token)}`
 
       setSocketStatus("connecting")
+      let opened = false
       const socket = new WebSocket(wsUrl)
       socketRef.current = socket
 
       socket.onopen = () => {
-        if (cancelled) { socket.close(); return }
+        if (cancelled) {
+          socket.close()
+          return
+        }
+        opened = true
+        wsHandshakeFailuresRef.current = 0
         reconnectAttemptsRef.current = 0
         setSocketStatus("connected")
+        if (hasConnectedOnceRef.current) {
+          void syncLatestMessages()
+        }
+        hasConnectedOnceRef.current = true
+
+        heartbeatTimerRef.current = setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) {
+            try {
+              socket.send(JSON.stringify({ action: "ping" }))
+            } catch {}
+          }
+        }, 20000)
       }
 
       socket.onmessage = (event) => {
         try {
           const payload: WsChatEvent = JSON.parse(event.data)
-          if (payload && payload.event) {
-            if (payload.event === "ai_quota_error") {
-              const message =
-                typeof payload.detail === "string"
-                  ? payload.detail
-                  : payload.detail.message || "Your daily AI limit has been reached."
-              setAiQuotaError(message)
-              void refreshAiQuota()
-              return
-            }
-            if (payload.event === "cortex_thinking") {
-              if (payload.status) {
-                setCortexThinkingStatus(payload.status)
-                setCortexAgentName(payload.agent_name || null)
-              } else {
-                setCortexThinkingStatus(null)
-                setCortexAgentName(null)
-                void refreshAiQuota()
-                invalidateAnalyticsCache()
-                invalidateReportCache(getProjectId())
-              }
-              return
-            }
-
-            if (payload.message) {
-              const incoming = payload.message
-              if (incoming.discussion_id !== activeDiscussion.id) return
-
-              if (incoming.is_ai_message || incoming.sender_id === null || incoming.sender_id === -1) {
-                setCortexThinkingStatus(null)
-                setCortexAgentName(null)
-                void refreshAiQuota()
-                invalidateAnalyticsCache()
-                invalidateReportCache(getProjectId())
-              }
-
-              setMessages((prev) => {
-                if (payload.event === "new_message") {
-                  if (prev.some((m) => m.id === incoming.id)) return prev
-                  return [...prev, incoming]
-                }
-                if (payload.event === "edit_message" || payload.event === "delete_message" || payload.event === "reaction_update" || payload.event === "proposal_updated") {
-                  return prev.map((m) => (m.id === incoming.id ? incoming : m))
-                }
-                return prev
-              })
-            }
-          }
+          handleRealtimePayload(payload)
         } catch (err) {
           console.error("WS Parse error:", err)
         }
       }
 
       socket.onerror = () => {
-        if (!cancelled) setSocketStatus("error")
+        if (!cancelled && !opened) {
+          setSocketStatus("connecting")
+        }
       }
 
-      socket.onclose = (event) => {
-        if (cancelled) return
-        setSocketStatus("disconnected")
-
-        // Auto-reconnect with exponential backoff (skip for auth failures)
-        const isAuthFailure = event.code === 4001 || event.code === 4003
-        if (!isAuthFailure && reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS) {
-          const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 15000)
-          reconnectAttemptsRef.current += 1
-          console.log(`[WS] Reconnecting in ${delay}ms (attempt ${reconnectAttemptsRef.current})`)
-          reconnectTimerRef.current = setTimeout(connectWebSocket, delay)
+      socket.onclose = async (event) => {
+        clearTimers()
+        if (socketRef.current === socket) {
+          socketRef.current = null
         }
+        if (cancelled) return
+
+        if (event.code === 4001) {
+          const refreshed = await refreshSessionSafely()
+          if (refreshed && !cancelled && reconnectAttemptsRef.current < 2) {
+            scheduleReconnect(() => void connectWebSocket())
+            return
+          }
+          setSocketStatus("error")
+          return
+        }
+
+        if (event.code === 4003 || event.code === 4004) {
+          setSocketStatus("error")
+          return
+        }
+
+        if (!opened) {
+          wsHandshakeFailuresRef.current += 1
+        }
+
+        // If WebSocket handshake keeps failing (e.g. proxy returns HTTP 404 on /ws),
+        // seamlessly fall back to the HTTP SSE live stream so real-time chat still works.
+        if (wsHandshakeFailuresRef.current >= 2) {
+          void connectSseFallback()
+          return
+        }
+
+        setSocketStatus("disconnected")
+        scheduleReconnect(() => void connectWebSocket())
       }
     }
 
-    connectWebSocket()
+    const reconnectImmediately = () => {
+      if (cancelled) return
+      const wsOpen = socketRef.current?.readyState === WebSocket.OPEN
+      if (wsOpen) return
+      if (wsHandshakeFailuresRef.current >= 2) {
+        void connectSseFallback()
+      } else {
+        reconnectAttemptsRef.current = 0
+        void connectWebSocket()
+      }
+    }
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        reconnectImmediately()
+      }
+    }
+
+    window.addEventListener("online", reconnectImmediately)
+    window.addEventListener("focus", reconnectImmediately)
+    document.addEventListener("visibilitychange", handleVisibility)
+
+    void connectWebSocket()
 
     return () => {
       cancelled = true
-      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current)
+      clearTimers()
+      sseAbortRef.current?.abort()
+      window.removeEventListener("online", reconnectImmediately)
+      window.removeEventListener("focus", reconnectImmediately)
+      document.removeEventListener("visibilitychange", handleVisibility)
       socketRef.current?.close()
+      socketRef.current = null
     }
-  }, [activeDiscussion?.id, refreshAiQuota])
+  }, [activeDiscussion?.id, apiUrl, refreshAiQuota, syncLatestMessages, teamId])
 
   const isInitialLoadRef = useRef(true)
 
@@ -520,11 +767,6 @@ export function DiscussionChat({
 
     const content = inputContent.trim()
     const invokesCortex = content.toLowerCase().includes("@cortex")
-    if (invokesCortex && !aiQuota) {
-      setAiQuotaError("Checking your daily AI usage. Please try again in a moment.")
-      await refreshAiQuota()
-      return
-    }
     if (invokesCortex && aiQuota && !aiQuota.can_request) {
       setAiQuotaError(
         aiQuota.limit_reason === "request_limit"
@@ -533,10 +775,39 @@ export function DiscussionChat({
       )
       return
     }
+    if (invokesCortex && !aiQuota) {
+      void refreshAiQuota()
+    }
     const parentId = replyingTo?.id || null
     const docIds = selectedDocs.length > 0 ? selectedDocs.map((d) => d.document_id) : undefined
+    const optimisticId = -Date.now()
+    const optimisticMsg: ChatMessage = {
+      id: optimisticId,
+      discussion_id: activeDiscussion.id,
+      sender_id: currentUserId,
+      sender_name: user?.name || "You",
+      sender_avatar_url: user?.avatar_url || null,
+      content,
+      parent_message_id: parentId,
+      parent_message: replyingTo
+        ? {
+            id: replyingTo.id,
+            sender_name: replyingTo.sender_name,
+            content: replyingTo.content,
+            is_deleted: replyingTo.is_deleted,
+          }
+        : null,
+      is_deleted: false,
+      created_at: new Date().toISOString(),
+      reactions: [],
+    }
+
     setInputContent("")
     setReplyingTo(null)
+    setMessages((prev) => [...prev, optimisticMsg])
+    if (invokesCortex) {
+      setCortexThinkingStatus("Cortex is thinking...")
+    }
 
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto"
@@ -555,10 +826,13 @@ export function DiscussionChat({
       return
     }
 
-    // Fallback to REST POST
-    const token = getAuthToken()
+    // Fallback to REST POST (also broadcasts to connected peers & triggers @cortex)
+    const token = (await getValidAccessToken()) || getAuthToken()
     const projectId = getProjectId()
-    if (!token) return
+    if (!token) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId))
+      return
+    }
 
     try {
       const res = await fetch(
@@ -572,6 +846,7 @@ export function DiscussionChat({
           body: JSON.stringify({
             content,
             parent_message_id: parentId,
+            ...(docIds ? { selected_document_ids: docIds } : {}),
           }),
         }
       )
@@ -579,13 +854,31 @@ export function DiscussionChat({
       if (res.ok) {
         const data = await res.json()
         if (data.data) {
+          const savedMsg = data.data as ChatMessage
           setMessages((prev) => {
-            if (prev.some((m) => m.id === data.data.id)) return prev
-            return [...prev, data.data]
+            if (prev.some((m) => m.id === savedMsg.id)) {
+              return prev.filter((m) => m.id !== optimisticId)
+            }
+            return prev.map((m) => (m.id === optimisticId ? savedMsg : m))
           })
+        }
+      } else {
+        setMessages((prev) => prev.filter((m) => m.id !== optimisticId))
+        if (invokesCortex) {
+          setCortexThinkingStatus(null)
+          const errData = await res.json().catch(() => null)
+          if (errData?.detail) {
+            setAiQuotaError(
+              typeof errData.detail === "string"
+                ? errData.detail
+                : errData.detail.message || "Unable to send message."
+            )
+          }
         }
       }
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId))
+      if (invokesCortex) setCortexThinkingStatus(null)
       console.error("Failed to send message via REST:", err)
     }
   }
@@ -599,8 +892,8 @@ export function DiscussionChat({
   }
 
   const handleEditSave = async (messageId: number, newContent: string) => {
-    if (!activeDiscussion || !teamId) return
-    const token = getAuthToken()
+    if (!activeDiscussion || !teamId || messageId < 0) return
+    const token = (await getValidAccessToken()) || getAuthToken()
     const projectId = getProjectId()
     if (!token) return
 
@@ -618,9 +911,13 @@ export function DiscussionChat({
         }
       )
 
+      const data = await res.json().catch(() => null)
       if (!res.ok) {
-        const data = await res.json()
-        throw new Error(data.detail || "Failed to update message")
+        throw new Error(data?.detail || "Failed to update message")
+      }
+      if (data?.data) {
+        const updated = data.data as ChatMessage
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
       }
     } finally {
       setSavingEdit(false)
@@ -628,32 +925,39 @@ export function DiscussionChat({
   }
 
   const handleDeleteMessage = async (msg: ChatMessage) => {
-    if (!activeDiscussion || !teamId) return
-    const token = getAuthToken()
+    if (!activeDiscussion || !teamId || msg.id < 0) return
+    const token = (await getValidAccessToken()) || getAuthToken()
     const projectId = getProjectId()
     if (!token) return
 
     try {
-      await fetch(
+      const res = await fetch(
         `${apiUrl}/projects/${projectId}/teams/${teamId}/discussions/${activeDiscussion.id}/messages/${msg.id}`,
         {
           method: "DELETE",
           headers: { Authorization: `Bearer ${token}` },
         }
       )
+      if (res.ok) {
+        const data = await res.json().catch(() => null)
+        if (data?.data) {
+          const deleted = data.data as ChatMessage
+          setMessages((prev) => prev.map((m) => (m.id === deleted.id ? deleted : m)))
+        }
+      }
     } catch (err) {
       console.error("Failed to delete message:", err)
     }
   }
 
   const handleToggleReaction = async (msg: ChatMessage, emoji: string) => {
-    if (!activeDiscussion || !teamId) return
-    const token = getAuthToken()
+    if (!activeDiscussion || !teamId || msg.id < 0) return
+    const token = (await getValidAccessToken()) || getAuthToken()
     const projectId = getProjectId()
     if (!token) return
 
     try {
-      await fetch(
+      const res = await fetch(
         `${apiUrl}/projects/${projectId}/teams/${teamId}/discussions/${activeDiscussion.id}/messages/${msg.id}/reactions`,
         {
           method: "POST",
@@ -664,6 +968,13 @@ export function DiscussionChat({
           body: JSON.stringify({ emoji }),
         }
       )
+      if (res.ok) {
+        const data = await res.json().catch(() => null)
+        if (data?.data) {
+          const updated = data.data as ChatMessage
+          setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)))
+        }
+      }
     } catch (err) {
       console.error("Failed to toggle reaction:", err)
     }

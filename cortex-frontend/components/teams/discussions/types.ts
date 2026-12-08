@@ -83,3 +83,10 @@ export type WsChatEvent =
       event: "ai_quota_error"
       detail: string | { message?: string; reason?: string }
     }
+  | {
+      event: "connected"
+      discussion_id: number
+    }
+  | {
+      event: "pong"
+    }

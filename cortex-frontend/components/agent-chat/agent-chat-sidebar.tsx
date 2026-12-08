@@ -76,16 +76,18 @@ function ChatListItem({
     event.preventDefault()
 
     const nextTitle = draftTitle.trim()
+    setIsRenaming(false)
+    setMenuOpen(false)
     if (!nextTitle || nextTitle === chat.title || isSaving) {
-      setIsRenaming(false)
       return
     }
 
+    setDraftTitle(nextTitle)
     setIsSaving(true)
     try {
       await onRename(nextTitle)
-      setIsRenaming(false)
-      setMenuOpen(false)
+    } catch {
+      setDraftTitle(chat.title)
     } finally {
       setIsSaving(false)
     }
@@ -94,10 +96,10 @@ function ChatListItem({
   const confirmDelete = async () => {
     if (isDeleting) return
 
+    setDeleteConfirmOpen(false)
     setIsDeleting(true)
     try {
       await onDelete()
-      setDeleteConfirmOpen(false)
     } finally {
       setIsDeleting(false)
     }

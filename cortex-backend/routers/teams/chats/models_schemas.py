@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, validator
 class CreateMessageRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=5000)
     parent_message_id: Optional[int] = Field(default=None)
+    selected_document_ids: Optional[List[int]] = Field(default=None)
 
     @validator("content")
     def content_not_blank(cls, v: str) -> str:

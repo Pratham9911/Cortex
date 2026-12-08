@@ -1,5 +1,8 @@
+import asyncio
+import json
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from database import SessionLocal
@@ -89,6 +92,70 @@ def get_discussion_messages(
     }
 
 
+async def _handle_send_discussion_message(
+    *,
+    db: Session,
+    discussion_id: int,
+    project_id: int,
+    team_id: int,
+    user_id: int,
+    user_role: str,
+    content: str,
+    parent_message_id: Optional[int] = None,
+    selected_document_ids: Optional[list[int]] = None,
+) -> dict:
+    """Persist a discussion message, broadcast it, and trigger @cortex if mentioned."""
+    invokes_cortex = "@cortex" in content.lower()
+    usage_date = None
+    if invokes_cortex:
+        usage_date = reserve_ai_request(db, user_id, project_id)
+
+    try:
+        msg_data = create_message(
+            db,
+            discussion_id=discussion_id,
+            sender_id=user_id,
+            content=content,
+            parent_message_id=parent_message_id,
+        )
+        await manager.broadcast(
+            discussion_id,
+            {
+                "event": "new_message",
+                "message": msg_data,
+            },
+        )
+    except Exception:
+        if usage_date is not None:
+            finish_ai_request(db, user_id, project_id, usage_date, succeeded=False)
+        raise
+
+    if invokes_cortex:
+        cleaned_query = content.replace("@Cortex", "").replace("@cortex", "").strip()
+        if not cleaned_query:
+            cleaned_query = content
+        try:
+            asyncio.create_task(
+                _trigger_cortex_discussion_agent_ws(
+                    discussion_id=discussion_id,
+                    project_id=project_id,
+                    team_id=team_id,
+                    user_id=user_id,
+                    user_role=user_role,
+                    query_text=cleaned_query,
+                    parent_message_id=msg_data.get("id"),
+                    selected_document_ids=selected_document_ids,
+                    usage_date=usage_date,
+                )
+            )
+        except Exception:
+            if usage_date is not None:
+                finish_ai_request(db, user_id, project_id, usage_date, succeeded=False)
+            raise
+
+    return msg_data
+
+
 # ---------------------------------------------------
 # SEND MESSAGE (REST)
 # ---------------------------------------------------
@@ -101,28 +168,72 @@ async def send_discussion_message(
     user_id: int = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    _require_project_member(db, project_id, user_id)
+    membership = _require_project_member(db, project_id, user_id)
     _require_team(db, project_id, team_id)
     _require_discussion(db, team_id, discussion_id)
 
-    msg_data = create_message(
-        db,
+    msg_data = await _handle_send_discussion_message(
+        db=db,
         discussion_id=discussion_id,
-        sender_id=user_id,
+        project_id=project_id,
+        team_id=team_id,
+        user_id=user_id,
+        user_role=membership.role,
         content=body.content,
         parent_message_id=body.parent_message_id,
-    )
-
-    # Real-time WebSocket broadcast
-    await manager.broadcast(
-        discussion_id,
-        {
-            "event": "new_message",
-            "message": msg_data,
-        },
+        selected_document_ids=body.selected_document_ids,
     )
 
     return {"message": "Message sent", "data": msg_data}
+
+
+# ---------------------------------------------------
+# REAL-TIME SSE STREAM FALLBACK
+# ---------------------------------------------------
+@router.get("/projects/{project_id}/teams/{team_id}/discussions/{discussion_id}/events")
+async def stream_discussion_events(
+    project_id: int,
+    team_id: int,
+    discussion_id: int,
+    request: Request,
+    user_id: int = Depends(get_current_user),
+):
+    # Verify membership using a short-lived session before opening the long-lived stream
+    db = SessionLocal()
+    try:
+        _require_project_member(db, project_id, user_id)
+        _require_team(db, project_id, team_id)
+        _require_discussion(db, team_id, discussion_id)
+    finally:
+        db.close()
+
+    queue = manager.subscribe_sse(discussion_id)
+
+    async def event_generator():
+        try:
+            yield f"data: {json.dumps({'event': 'connected', 'discussion_id': discussion_id})}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    payload = await asyncio.wait_for(queue.get(), timeout=20.0)
+                    yield f"data: {json.dumps(payload)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        except asyncio.CancelledError:
+            pass
+        finally:
+            manager.unsubscribe_sse(discussion_id, queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 # ---------------------------------------------------
@@ -306,11 +417,15 @@ async def discussion_websocket(
         return
 
     db = SessionLocal()
+    user_id_val: Optional[int] = None
+    project_id_val: Optional[int] = None
+    team_id_val: Optional[int] = None
+    user_role_val: str = "member"
     try:
         from supabase_client import supabase
 
         try:
-            res = supabase.auth.get_user(token)
+            res = await asyncio.to_thread(supabase.auth.get_user, token)
         except Exception as auth_err:
             print(f"[WS Auth] Supabase get_user failed for discussion {discussion_id}: {auth_err}")
             await websocket.accept()
@@ -351,95 +466,55 @@ async def discussion_websocket(
             await websocket.close(code=4003, reason="Access denied")
             return
 
+        user_id_val = user.user_id
+        project_id_val = team.project_id
+        team_id_val = discussion.team_id
+        user_role_val = membership.role
+    finally:
+        # Release DB connection immediately after handshake auth instead of holding
+        # a pool slot open for the lifetime of the WebSocket.
+        db.close()
+
+    try:
         await manager.connect(discussion_id, websocket)
 
         while True:
             data = await websocket.receive_json()
-            action = data.get("action")
-            if action == "send_message":
-                content = data.get("content", "").strip()
-                parent_id = data.get("parent_message_id")
-                if content:
-                    usage_date = None
-                    if "@cortex" in content.lower():
-                        try:
-                            usage_date = reserve_ai_request(
-                                db,
-                                user.user_id,
-                                team.project_id,
-                            )
-                        except HTTPException as error:
-                            await websocket.send_json({
-                                "event": "ai_quota_error",
-                                "detail": error.detail,
-                            })
-                            continue
+            action = data.get("action") if isinstance(data, dict) else None
+            if action == "ping":
+                await websocket.send_json({"event": "pong"})
+                continue
 
+            if action == "send_message":
+                content = str(data.get("content", "")).strip()
+                parent_id = data.get("parent_message_id")
+                selected_doc_ids = data.get("selected_document_ids") or data.get("document_ids")
+                if content:
+                    msg_db = SessionLocal()
                     try:
-                        new_msg = create_message(
-                            db,
+                        await _handle_send_discussion_message(
+                            db=msg_db,
                             discussion_id=discussion_id,
-                            sender_id=user.user_id,
+                            project_id=project_id_val,
+                            team_id=team_id_val,
+                            user_id=user_id_val,
+                            user_role=user_role_val,
                             content=content,
                             parent_message_id=parent_id,
+                            selected_document_ids=selected_doc_ids,
                         )
-                        await manager.broadcast(
-                            discussion_id,
-                            {
-                                "event": "new_message",
-                                "message": new_msg,
-                            },
-                        )
-                    except Exception:
-                        if usage_date is not None:
-                            finish_ai_request(
-                                db,
-                                user.user_id,
-                                team.project_id,
-                                usage_date,
-                                succeeded=False,
-                            )
-                        raise
-
-                    if "@cortex" in content.lower():
-                        cleaned_query = content.replace("@Cortex", "").replace("@cortex", "").strip()
-                        if not cleaned_query:
-                            cleaned_query = content
-
-                        selected_doc_ids = data.get("selected_document_ids") or data.get("document_ids")
-
-                        import asyncio
-                        try:
-                            asyncio.create_task(
-                                _trigger_cortex_discussion_agent_ws(
-                                    discussion_id=discussion_id,
-                                    project_id=team.project_id,
-                                    team_id=discussion.team_id,
-                                    user_id=user.user_id,
-                                    user_role=membership.role,
-                                    query_text=cleaned_query,
-                                    parent_message_id=new_msg.get("id"),
-                                    selected_document_ids=selected_doc_ids,
-                                    usage_date=usage_date,
-                                )
-                            )
-                        except Exception:
-                            if usage_date is not None:
-                                finish_ai_request(
-                                    db,
-                                    user.user_id,
-                                    team.project_id,
-                                    usage_date,
-                                    succeeded=False,
-                                )
-                            raise
+                    except HTTPException as error:
+                        await websocket.send_json({
+                            "event": "ai_quota_error",
+                            "detail": error.detail,
+                        })
+                    finally:
+                        msg_db.close()
     except WebSocketDisconnect:
         manager.disconnect(discussion_id, websocket)
     except Exception as e:
         print(f"[WebSocket Error] discussion_id={discussion_id}: {e}")
         manager.disconnect(discussion_id, websocket)
-    finally:
-        db.close()
 
 
 async def _trigger_cortex_discussion_agent_ws(

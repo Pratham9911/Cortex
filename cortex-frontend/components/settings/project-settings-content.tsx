@@ -31,6 +31,7 @@ import {
   invalidateAnalyticsCache,
   invalidateReportCache,
 } from "@/lib/insights-cache";
+import { invalidateAgentChatsCache } from "@/lib/agent-chat-cache";
 
 type Project = {
   project_id: number;
@@ -157,6 +158,7 @@ export default function ProjectSettingsContent() {
       invalidateDashboardCache(selectedProject.project_id);
       invalidateAnalyticsCache();
       invalidateReportCache(selectedProject.project_id);
+      invalidateAgentChatsCache(selectedProject.project_id);
       setDeleteOpen(false);
       clearSelectedProject();
     } catch (err) {
@@ -181,6 +183,7 @@ export default function ProjectSettingsContent() {
       invalidateDashboardCache(selectedProject.project_id);
       invalidateAnalyticsCache();
       invalidateReportCache(selectedProject.project_id);
+      invalidateAgentChatsCache(selectedProject.project_id);
       setLeaveOpen(false);
       clearSelectedProject();
     } catch (err) {

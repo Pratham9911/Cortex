@@ -20,6 +20,15 @@ import {
   invalidateAnalyticsCache,
   invalidateReportCache,
 } from "@/lib/insights-cache"
+import {
+  invalidateAgentMessagesCache,
+  readAgentChatsCache,
+  readAgentMessagesCache,
+  readAgentQuotaCache,
+  writeAgentChatsCache,
+  writeAgentMessagesCache,
+  writeAgentQuotaCache,
+} from "@/lib/agent-chat-cache"
 import { AgentChatMain } from "./agent-chat-main"
 import { AgentChatSidebar } from "./agent-chat-sidebar"
 import { PROMPT_POOLS } from "./mock-data"
@@ -105,6 +114,18 @@ export function AgentChatShell() {
       setAiQuotaError("")
       return
     }
+    const cachedQuota = readAgentQuotaCache<{
+      can_request: boolean
+      request_count: number
+      request_limit: number
+      total_tokens: number
+      token_limit: number
+      token_reserve: number
+      limit_reason: string | null
+    }>(projectId, user?.user_id)
+    if (cachedQuota) {
+      setAiQuota((prev) => prev ?? cachedQuota)
+    }
     try {
       const response = await fetch(
         `${process.env.NEXT_PUBLIC_API_URL!}/me/ai-usage?project_id=${projectId}`,
@@ -115,14 +136,17 @@ export function AgentChatShell() {
       if (response.ok && typeof data?.can_request === "boolean") {
         setAiQuota(data)
         setAiQuotaError("")
+        writeAgentQuotaCache(projectId, data, user?.user_id)
       } else {
         throw new Error("AI usage response was invalid.")
       }
     } catch {
-      setAiQuota(null)
-      setAiQuotaError("Unable to check your daily AI usage. Please try again.")
+      if (!cachedQuota) {
+        setAiQuota(null)
+        setAiQuotaError("Unable to check your daily AI usage. Please try again.")
+      }
     }
-  }, [])
+  }, [user?.user_id])
 
   useEffect(() => {
     if (mounted) void refreshAiQuota()
@@ -143,16 +167,16 @@ export function AgentChatShell() {
 
   const replaceChatMessages = useCallback((chatId: number, messages: Message[]) => {
     setChats((prev) =>
-      prev.map((chat) =>
-        chat.chatId === chatId
-          ? {
-              ...chat,
-              messages,
-            }
-          : chat
-      )
+      prev.map((chat) => {
+        if (chat.chatId !== chatId) return chat
+        writeAgentMessagesCache(chatId, messages, chat.hasMoreMessages, user?.user_id)
+        return {
+          ...chat,
+          messages,
+        }
+      })
     )
-  }, [])
+  }, [user?.user_id])
 
   const mergeChatMessages = useCallback((chatId: number, messages: Message[], hasMoreMessages?: boolean) => {
     setChats((prev) => prev.map((chat) => {
@@ -171,29 +195,34 @@ export function AgentChatShell() {
       })
 
       const byId = new Map(existingMessages.map((message) => [message.id, message]))
+      const mergedMessages = Array.from(byId.values()).sort(
+        (left, right) => (left.messageId ?? Number.MAX_SAFE_INTEGER) - (right.messageId ?? Number.MAX_SAFE_INTEGER)
+      )
+      const nextHasMore = hasMoreMessages ?? chat.hasMoreMessages
+      writeAgentMessagesCache(chatId, mergedMessages, nextHasMore, user?.user_id)
       return {
         ...chat,
-        messages: Array.from(byId.values()).sort(
-          (left, right) => (left.messageId ?? Number.MAX_SAFE_INTEGER) - (right.messageId ?? Number.MAX_SAFE_INTEGER)
-        ),
-        hasMoreMessages: hasMoreMessages ?? chat.hasMoreMessages,
+        messages: mergedMessages,
+        hasMoreMessages: nextHasMore,
       }
     }))
-  }, [])
+  }, [user?.user_id])
 
   const loadOlderMessages = useCallback(async (chatId: number, beforeMessageId: number) => {
     const page = await listMessages(chatId, { beforeMessageId })
     setChats((prev) => prev.map((chat) => {
       if (chat.chatId !== chatId) return chat
       const existingIds = new Set(chat.messages.map((message) => message.id))
+      const nextMessages = [...page.messages.filter((message) => !existingIds.has(message.id)), ...chat.messages]
+      writeAgentMessagesCache(chatId, nextMessages, page.hasMore, user?.user_id)
       return {
         ...chat,
-        messages: [...page.messages.filter((message) => !existingIds.has(message.id)), ...chat.messages],
+        messages: nextMessages,
         hasMoreMessages: page.hasMore,
       }
     }))
     return page
-  }, [])
+  }, [user?.user_id])
 
   const refreshChats = useCallback(async () => {
     const projectId = selectedProjectId()
@@ -202,19 +231,58 @@ export function AgentChatShell() {
       return
     }
 
+    const cachedChats = readAgentChatsCache(projectId, user?.user_id)
+    if (cachedChats) {
+      setChats((prev) => {
+        const pendingTempChats = prev.filter((item) => item.chatId < 0)
+        const mergedCached = cachedChats.map((chat) => {
+          const existing = prev.find((item) => item.chatId === chat.chatId)
+          if (existing && existing.messages.length > 0) {
+            return {
+              ...chat,
+              messages: existing.messages,
+              hasMoreMessages: existing.hasMoreMessages,
+            }
+          }
+          return chat
+        })
+        return [...pendingTempChats, ...mergedCached]
+      })
+      setIsChatsLoading(false)
+    }
+
     try {
       const loadedChats = await listChats(projectId)
-      setChats((prev) =>
-        loadedChats.map((chat) => ({
-          ...chat,
-          messages: prev.find((item) => item.chatId === chat.chatId)?.messages ?? [],
-          hasMoreMessages: prev.find((item) => item.chatId === chat.chatId)?.hasMoreMessages,
-        }))
-      )
+      setChats((prev) => {
+        const pendingTempChats = prev.filter((item) => item.chatId < 0)
+        const nextChats = [
+          ...pendingTempChats,
+          ...loadedChats.map((chat) => {
+            const existing = prev.find((item) => item.chatId === chat.chatId)
+            if (existing && existing.messages.length > 0) {
+              return {
+                ...chat,
+                messages: existing.messages,
+                hasMoreMessages: existing.hasMoreMessages,
+              }
+            }
+            const cachedMsgs = readAgentMessagesCache(chat.chatId, user?.user_id)
+            return {
+              ...chat,
+              messages: cachedMsgs?.messages ?? [],
+              hasMoreMessages: cachedMsgs?.hasMoreMessages ?? chat.hasMoreMessages,
+            }
+          }),
+        ]
+        writeAgentChatsCache(projectId, nextChats, user?.user_id)
+        return nextChats
+      })
+    } catch {
+      // Keep cached chats visible if background sync fails
     } finally {
       setIsChatsLoading(false)
     }
-  }, [])
+  }, [user?.user_id])
 
   const reconnectToOngoingChat = useCallback(
     async (chat: ChatSession) => {
@@ -427,55 +495,134 @@ export function AgentChatShell() {
       setAgentActivities([])
       setHitlPermission(null)
 
-      if (!chat.messages || chat.messages.length === 0) {
+      if (chat.chatId < 0) return
+
+      const cachedMsgs =
+        chat.messages && chat.messages.length > 0
+          ? null
+          : readAgentMessagesCache(chat.chatId, user?.user_id)
+
+      if (cachedMsgs && cachedMsgs.messages.length > 0) {
+        setChats((prev) =>
+          prev.map((item) =>
+            item.chatId === chat.chatId
+              ? {
+                  ...item,
+                  messages: cachedMsgs.messages,
+                  hasMoreMessages: cachedMsgs.hasMoreMessages ?? item.hasMoreMessages,
+                }
+              : item
+          )
+        )
+        setLoadingChatId(null)
+      } else if (!chat.messages || chat.messages.length === 0) {
         setLoadingChatId(id)
       }
 
       void listMessages(chat.chatId)
         .then((page) => {
-          setChats((prev) => prev.map((item) => item.chatId === chat.chatId
-            ? { ...item, messages: page.messages, hasMoreMessages: page.hasMore }
-            : item
-          ))
+          setChats((prev) =>
+            prev.map((item) => {
+              if (item.chatId !== chat.chatId) return item
+              const isStreamingThisChat = isThinking && executionChatId === item.id
+              if (isStreamingThisChat && item.messages.length > 0) {
+                return item
+              }
+              writeAgentMessagesCache(chat.chatId, page.messages, page.hasMore, user?.user_id)
+              return {
+                ...item,
+                messages: page.messages,
+                hasMoreMessages: page.hasMore,
+              }
+            })
+          )
           if (page.isProcessing) {
             void reconnectToOngoingChat(chat)
           }
         })
         .finally(() => {
-          setLoadingChatId(null)
+          setLoadingChatId((current) => (current === id ? null : current))
         })
     },
-    [chats, reconnectToOngoingChat]
+    [chats, executionChatId, isThinking, reconnectToOngoingChat, user?.user_id]
   )
 
   const handleRenameChat = useCallback(
     async (chatId: number, title: string) => {
-      const updatedChat = await updateChatTitle(chatId, title)
+      const trimmedTitle = title.trim()
+      if (!trimmedTitle) return
+      const projectId = selectedProjectId()
+      const existingChat = chats.find((chat) => chat.chatId === chatId)
+      const previousChat = existingChat
+        ? { title: existingChat.title, avatarLetter: existingChat.avatarLetter }
+        : null
 
-      setChats((prev) =>
-        prev.map((chat) =>
+      setChats((prev) => {
+        const nextChats = prev.map((chat) =>
           chat.chatId === chatId
             ? {
                 ...chat,
-                title: updatedChat.title,
-                avatarLetter: updatedChat.avatarLetter,
+                title: trimmedTitle,
+                avatarLetter: trimmedTitle.charAt(0).toUpperCase() || "C",
               }
             : chat
         )
-      )
+        if (projectId) writeAgentChatsCache(projectId, nextChats, user?.user_id)
+        return nextChats
+      })
+
+      if (chatId < 0) return
+
+      try {
+        const updatedChat = await updateChatTitle(chatId, trimmedTitle)
+        setChats((prev) => {
+          const nextChats = prev.map((chat) =>
+            chat.chatId === chatId
+              ? {
+                  ...chat,
+                  title: updatedChat.title,
+                  avatarLetter: updatedChat.avatarLetter,
+                }
+              : chat
+          )
+          if (projectId) writeAgentChatsCache(projectId, nextChats, user?.user_id)
+          return nextChats
+        })
+      } catch (error) {
+        if (previousChat) {
+          setChats((prev) => {
+            const nextChats = prev.map((chat) =>
+              chat.chatId === chatId
+                ? {
+                    ...chat,
+                    title: previousChat.title,
+                    avatarLetter: previousChat.avatarLetter,
+                  }
+                : chat
+            )
+            if (projectId) writeAgentChatsCache(projectId, nextChats, user?.user_id)
+            return nextChats
+          })
+        }
+        throw error
+      }
     },
-    []
+    [chats, user?.user_id]
   )
 
   const handleDeleteChat = useCallback(
     async (chatId: number) => {
-      await deleteChat(chatId)
-
-      setChats((prev) => prev.filter((chat) => chat.chatId !== chatId))
-
-      const deletedActiveChat = chats.find(
+      const projectId = selectedProjectId()
+      const prevChatsSnapshot = chats
+      const prevActiveChatId = activeChatId
+      const deletedActiveChat = chats.some(
         (chat) => chat.chatId === chatId && chat.id === activeChatId
       )
+
+      const optimisticNext = chats.filter((chat) => chat.chatId !== chatId)
+      setChats(optimisticNext)
+      if (projectId) writeAgentChatsCache(projectId, optimisticNext, user?.user_id)
+      invalidateAgentMessagesCache(chatId)
 
       if (deletedActiveChat) {
         setActiveChatId(null)
@@ -483,8 +630,21 @@ export function AgentChatShell() {
         setAgentActivities([])
         setHitlPermission(null)
       }
+
+      if (chatId < 0) return
+
+      try {
+        await deleteChat(chatId)
+      } catch (error) {
+        setChats(prevChatsSnapshot)
+        if (projectId) writeAgentChatsCache(projectId, prevChatsSnapshot, user?.user_id)
+        if (deletedActiveChat) {
+          setActiveChatId(prevActiveChatId)
+        }
+        throw error
+      }
     },
-    [activeChatId, chats]
+    [activeChatId, chats, user?.user_id]
   )
 
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -495,7 +655,10 @@ export function AgentChatShell() {
       abortControllerRef.current = null
     }
 
-    if (activeChat) {
+    const stoppingChat = chats.find(
+      (c) => c.id === executionChatId || c.id === activeChatId
+    )
+    if (stoppingChat && stoppingChat.chatId > 0) {
       const content = "⚠️ *Execution stopped by user.*"
       const sources = {
         mode: isAgentMode ? "agent" : "normal",
@@ -503,7 +666,7 @@ export function AgentChatShell() {
       }
       // Suppress polls for 4s so the DB POST can complete before we re-fetch
       suppressRefreshUntilRef.current = Date.now() + 4000
-      void stopChatExecution(activeChat.chatId, content, sources)
+      void stopChatExecution(stoppingChat.chatId, content, sources)
     }
 
     setIsThinking(false)
@@ -511,7 +674,7 @@ export function AgentChatShell() {
     setThinkingEvents([])
     setAgentActivities([])
     agentActivitiesRef.current = []
-  }, [activeChat, isAgentMode])
+  }, [activeChatId, chats, executionChatId, isAgentMode])
 
   const handleSend = useCallback(
     async (text?: string, forceIsAgent?: boolean) => {
@@ -520,18 +683,16 @@ export function AgentChatShell() {
 
       const projectId = selectedProjectId()
       if (!projectId) return
-      if (!aiQuota) {
-        setAiQuotaError("Checking your daily AI usage. Please try again in a moment.")
-        void refreshAiQuota()
-        return
-      }
-      if (!aiQuota.can_request) {
+      if (aiQuota && !aiQuota.can_request) {
         setAiQuotaError(
           aiQuota.limit_reason === "request_limit"
             ? "Your daily AI request limit has been reached."
             : "Your daily AI token limit has been reached."
         )
         return
+      }
+      if (!aiQuota) {
+        void refreshAiQuota()
       }
       setAiQuotaError("")
 
@@ -540,7 +701,12 @@ export function AgentChatShell() {
       const controller = new AbortController()
       abortControllerRef.current = controller
 
+      const userMessage = optimisticUserMessage(trimmed)
+      let targetChatId = activeChat?.chatId ?? -Date.now()
+      const tempId = activeChat ? activeChat.id : `temp-${Math.abs(targetChatId)}`
+
       setIsThinking(true)
+      setExecutionChatId(tempId)
       setThinkingEvents([])
       agentActivitiesRef.current = []
       setAgentActivities([])
@@ -548,27 +714,95 @@ export function AgentChatShell() {
       setStartedAt(Date.now())
       setElapsedSeconds(1)
 
-      let targetChat = activeChat
-      if (!targetChat) {
-        targetChat = await createChat(projectId)
-        setChats((prev) => [targetChat!, ...prev])
-        setActiveChatId(targetChat.id)
+      if (activeChat) {
+        setChats((prev) =>
+          prev.map((chat) => {
+            if (chat.chatId !== activeChat.chatId) return chat
+            const nextMessages = [...(chat.messages ?? []), userMessage]
+            writeAgentMessagesCache(chat.chatId, nextMessages, chat.hasMoreMessages, user?.user_id)
+            return {
+              ...chat,
+              messages: nextMessages,
+            }
+          })
+        )
+      } else {
+        const previewTitle =
+          trimmed.length > 42 ? `${trimmed.slice(0, 42).trimEnd()}...` : trimmed
+        const optimisticChat: ChatSession = {
+          id: tempId,
+          chatId: targetChatId,
+          title: previewTitle,
+          group: "today",
+          avatarLetter: previewTitle.charAt(0).toUpperCase() || "C",
+          avatarColor: "bg-sky-500",
+          messages: [userMessage],
+        }
+        setChats((prev) => [optimisticChat, ...prev])
+        setActiveChatId(tempId)
+        setIsChatsLoading(false)
       }
-
-      setExecutionChatId(targetChat.id)
-
-      const userMessage = optimisticUserMessage(trimmed)
-      replaceChatMessages(targetChat.chatId, [
-        ...(targetChat.messages ?? []),
-        userMessage,
-      ])
 
       const startTime = performance.now()
       let finalAnswer = ""
-      let lastStreamedMessage: any = null
+
+      const appendMessageToTargetChat = (message: Message) => {
+        setChats((prev) =>
+          prev.map((chat) => {
+            if (chat.chatId !== targetChatId) return chat
+            const nextMessages = [...chat.messages, message]
+            if (chat.chatId > 0) {
+              writeAgentMessagesCache(chat.chatId, nextMessages, chat.hasMoreMessages, user?.user_id)
+            }
+            return {
+              ...chat,
+              messages: nextMessages,
+            }
+          })
+        )
+      }
 
       try {
-        await streamChatAsk(targetChat.chatId, trimmed, {
+        if (!activeChat) {
+          const createdChat = await createChat(projectId)
+          const oldTempChatId = targetChatId
+          targetChatId = createdChat.chatId
+
+          setChats((prev) => {
+            const nextChats = prev.map((chat) => {
+              if (chat.chatId !== oldTempChatId) return chat
+              const mergedChat: ChatSession = {
+                ...createdChat,
+                title:
+                  createdChat.title && createdChat.title !== "New chat"
+                    ? createdChat.title
+                    : chat.title,
+                avatarLetter:
+                  createdChat.title && createdChat.title !== "New chat"
+                    ? createdChat.avatarLetter
+                    : chat.avatarLetter,
+                messages: chat.messages,
+              }
+              writeAgentMessagesCache(
+                createdChat.chatId,
+                mergedChat.messages,
+                mergedChat.hasMoreMessages,
+                user?.user_id
+              )
+              return mergedChat
+            })
+            writeAgentChatsCache(projectId, nextChats, user?.user_id)
+            return nextChats
+          })
+          setActiveChatId((current) => (current === tempId ? createdChat.id : current))
+          setExecutionChatId((current) => (current === tempId ? createdChat.id : current))
+
+          if (controller.signal.aborted) {
+            throw new DOMException("Aborted", "AbortError")
+          }
+        }
+
+        await streamChatAsk(targetChatId, trimmed, {
           isAgent,
           documentIds: selectedDocs.length > 0 ? selectedDocs.map((d) => d.document_id) : undefined,
           signal: controller.signal,
@@ -711,11 +945,7 @@ export function AgentChatShell() {
               if (event.output_tokens != null) assistantMessage.outputTokens = Number(event.output_tokens)
               if (event.total_tokens != null) assistantMessage.totalTokens = Number(event.total_tokens)
 
-              replaceChatMessages(targetChat!.chatId, [
-                ...(targetChat!.messages ?? []),
-                userMessage,
-                assistantMessage,
-              ])
+              appendMessageToTargetChat(assistantMessage)
               setIsThinking(false)
               setExecutionChatId(null)
               setThinkingEvents([])
@@ -725,13 +955,13 @@ export function AgentChatShell() {
           },
         })
 
-        await refreshChats()
-        await refreshAiQuota()
+        void refreshChats()
+        void refreshAiQuota()
         invalidateAnalyticsCache()
         invalidateReportCache(projectId)
 
       } catch (error) {
-        await refreshAiQuota()
+        void refreshAiQuota()
         invalidateAnalyticsCache()
         invalidateReportCache(projectId)
         if (error instanceof Error && error.name === "AbortError") {
@@ -749,11 +979,7 @@ export function AgentChatShell() {
             cancelledMessage.reasoning = [...agentActivitiesRef.current]
           }
 
-          replaceChatMessages(targetChat.chatId, [
-            ...(targetChat.messages ?? []),
-            userMessage,
-            cancelledMessage,
-          ])
+          appendMessageToTargetChat(cancelledMessage)
           return
         }
 
@@ -763,11 +989,7 @@ export function AgentChatShell() {
           performance.now() - startTime
         )
 
-        replaceChatMessages(targetChat.chatId, [
-          ...(targetChat.messages ?? []),
-          userMessage,
-          fallbackMessage,
-        ])
+        appendMessageToTargetChat(fallbackMessage)
       } finally {
         setIsThinking(false)
         setExecutionChatId(null)
@@ -776,7 +998,7 @@ export function AgentChatShell() {
         agentActivitiesRef.current = []
       }
     },
-    [activeChat, activeChatId, aiQuota, executionChatId, isAgentMode, isThinking, refreshAiQuota, refreshChats, replaceChatMessages, selectedDocs]
+    [activeChat, aiQuota, isAgentMode, isThinking, refreshAiQuota, refreshChats, selectedDocs, user?.user_id]
   )
 
   const handleHITLResponse = useCallback(
@@ -924,10 +1146,14 @@ export function AgentChatShell() {
               if (event.output_tokens != null) assistantMessage.outputTokens = Number(event.output_tokens)
               if (event.total_tokens != null) assistantMessage.totalTokens = Number(event.total_tokens)
 
-              replaceChatMessages(targetChat.chatId, [
-                ...(targetChat.messages ?? []),
-                assistantMessage,
-              ])
+              setChats((prev) =>
+                prev.map((chat) => {
+                  if (chat.chatId !== targetChat.chatId) return chat
+                  const nextMessages = [...chat.messages, assistantMessage]
+                  writeAgentMessagesCache(chat.chatId, nextMessages, chat.hasMoreMessages, user?.user_id)
+                  return { ...chat, messages: nextMessages }
+                })
+              )
               setIsThinking(false)
               setExecutionChatId(null)
               setThinkingEvents([])
@@ -937,7 +1163,7 @@ export function AgentChatShell() {
           },
         })
 
-        await refreshChats()
+        void refreshChats()
 
       } catch (e) {
         if (e instanceof Error && e.name === "AbortError") {
@@ -953,10 +1179,14 @@ export function AgentChatShell() {
           cancelledMessage.mode = "agent"
           cancelledMessage.reasoning = [...agentActivitiesRef.current]
 
-          replaceChatMessages(targetChat.chatId, [
-            ...(targetChat.messages ?? []),
-            cancelledMessage,
-          ])
+          setChats((prev) =>
+            prev.map((chat) => {
+              if (chat.chatId !== targetChat.chatId) return chat
+              const nextMessages = [...chat.messages, cancelledMessage]
+              writeAgentMessagesCache(chat.chatId, nextMessages, chat.hasMoreMessages, user?.user_id)
+              return { ...chat, messages: nextMessages }
+            })
+          )
           return
         }
         console.error("HITL resume error", e)
@@ -967,12 +1197,12 @@ export function AgentChatShell() {
         setThinkingEvents([])
         setAgentActivities([])
         agentActivitiesRef.current = []
-        await refreshAiQuota()
+        void refreshAiQuota()
         invalidateAnalyticsCache()
         invalidateReportCache(projectId)
       }
     },
-    [activeChat, aiQuota, hitlPermission, refreshAiQuota, refreshChats, replaceChatMessages]
+    [activeChat, aiQuota, hitlPermission, refreshAiQuota, refreshChats, user?.user_id]
   )
 
   return (
@@ -1005,8 +1235,8 @@ export function AgentChatShell() {
         activeChatTitle={activeChat?.title}
         activeChatId={activeChatId}
         hasMoreMessages={activeChat?.hasMoreMessages}
-        onLoadOlder={activeChatId
-          ? (beforeMessageId: number) => loadOlderMessages(Number(activeChatId), beforeMessageId)
+        onLoadOlder={activeChat && activeChat.chatId > 0
+          ? (beforeMessageId: number) => loadOlderMessages(activeChat.chatId, beforeMessageId)
           : undefined}
         onSourceAccessChanged={() => void refreshActiveMessages()}
         isAgentMode={isAgentMode}
@@ -1016,7 +1246,7 @@ export function AgentChatShell() {
         hitlPermission={hitlPermission}
         onHITLResponse={(decision, feedback) => void handleHITLResponse(decision, feedback)}
         aiQuotaMessage={aiQuotaError || undefined}
-        isMessagesLoading={Boolean(activeChatId && loadingChatId === activeChatId)}
+        isMessagesLoading={Boolean(activeChatId && loadingChatId === activeChatId && (!activeChat || activeChat.messages.length === 0))}
         onStop={handleStop}
         projectId={selectedProjectId() || 1}
         selectedDocs={selectedDocs}
