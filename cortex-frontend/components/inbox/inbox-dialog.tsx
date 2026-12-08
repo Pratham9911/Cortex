@@ -17,6 +17,11 @@ import {
   invalidateAnalyticsCache,
   invalidateReportCache,
 } from "@/lib/insights-cache"
+import {
+  invalidateAuditCache,
+  readInboxCache,
+  writeInboxCache,
+} from "@/lib/activity-cache"
 
 export type InboxMessage = {
   message_id: number
@@ -70,8 +75,14 @@ export function useInboxController({ apiUrl, onInviteHandled }: InboxControllerO
   const [projectLimit, setProjectLimit] = useState<ProjectLimit | null>(null)
   const [projectMemberLimit, setProjectMemberLimit] = useState<ProjectMemberLimit | null>(null)
 
-  const loadInbox = async () => {
-    setLoading(true)
+  const loadInbox = async (opts?: { silent?: boolean }) => {
+    const cached = readInboxCache<InboxMessage[]>()
+    if (cached) {
+      setMessages((current) => (current.length > 0 ? current : cached))
+      setLoading(false)
+    } else if (!opts?.silent) {
+      setLoading(true)
+    }
     setError("")
 
     try {
@@ -80,6 +91,7 @@ export function useInboxController({ apiUrl, onInviteHandled }: InboxControllerO
 
       const response = await fetch(`${apiUrl}/inbox`, {
         headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
       })
       const data = await response.json().catch(() => [])
 
@@ -87,9 +99,13 @@ export function useInboxController({ apiUrl, onInviteHandled }: InboxControllerO
         throw new Error(data?.detail || "Could not load inbox messages.")
       }
 
-      setMessages(Array.isArray(data) ? data : [])
+      const nextMessages = Array.isArray(data) ? data : []
+      setMessages(nextMessages)
+      writeInboxCache(nextMessages)
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Could not load inbox messages.")
+      if (!cached) {
+        setError(loadError instanceof Error ? loadError.message : "Could not load inbox messages.")
+      }
     } finally {
       setLoading(false)
     }
@@ -97,21 +113,22 @@ export function useInboxController({ apiUrl, onInviteHandled }: InboxControllerO
 
   const openInbox = () => {
     setOpen(true)
-    loadInbox()
+    void loadInbox({ silent: messages.length > 0 })
   }
 
   useEffect(() => {
-    loadInbox()
+    void loadInbox()
   }, [])
 
   const markRead = async (message: InboxMessage) => {
     if (message.status !== "unread") return
 
-    setMessages((current) =>
-      current.map((item) =>
-        item.message_id === message.message_id ? { ...item, status: "read" } : item
-      )
+    const prevMessages = messages
+    const optimisticMessages: InboxMessage[] = prevMessages.map((item) =>
+      item.message_id === message.message_id ? { ...item, status: "read" } : item
     )
+    setMessages(optimisticMessages)
+    writeInboxCache(optimisticMessages)
 
     try {
       const token = localStorage.getItem("access_token")
@@ -122,16 +139,21 @@ export function useInboxController({ apiUrl, onInviteHandled }: InboxControllerO
 
       if (!response.ok) throw new Error("read-failed")
     } catch {
-      setMessages((current) =>
-        current.map((item) =>
-          item.message_id === message.message_id ? { ...item, status: "unread" } : item
-        )
-      )
+      setMessages(prevMessages)
+      writeInboxCache(prevMessages)
       setError("Could not mark this message as read.")
     }
   }
 
   const handleInvite = async (message: InboxMessage, action: "accept" | "reject") => {
+    const prevMessages = messages
+    const nextStatus = action === "accept" ? "accepted" : "rejected"
+    const optimisticMessages: InboxMessage[] = prevMessages.map((item) =>
+      item.message_id === message.message_id ? { ...item, status: nextStatus } : item
+    )
+
+    setMessages(optimisticMessages)
+    writeInboxCache(optimisticMessages)
     setHandlingMessageId(message.message_id)
     setError("")
 
@@ -144,6 +166,8 @@ export function useInboxController({ apiUrl, onInviteHandled }: InboxControllerO
       const data = await response.json().catch(() => ({}))
 
       if (!response.ok) {
+        setMessages(prevMessages)
+        writeInboxCache(prevMessages)
         const detail = data?.detail
         if (action === "accept" && detail?.code === "PROJECT_LIMIT_REACHED") {
           setProjectLimit({
@@ -164,20 +188,17 @@ export function useInboxController({ apiUrl, onInviteHandled }: InboxControllerO
         throw new Error(typeof detail === "string" ? detail : `Could not ${action} invite.`)
       }
 
-      const nextStatus = action === "accept" ? "accepted" : "rejected"
       if (action === "accept") {
         invalidateDashboardCache(message.related_project_id)
         invalidateAnalyticsCache()
         invalidateReportCache(message.related_project_id)
+        invalidateAuditCache(message.related_project_id)
       }
-      setMessages((current) =>
-        current.map((item) =>
-          item.message_id === message.message_id ? { ...item, status: nextStatus } : item
-        )
-      )
 
-      await onInviteHandled?.()
+      void onInviteHandled?.()
     } catch (inviteError) {
+      setMessages(prevMessages)
+      writeInboxCache(prevMessages)
       setError(inviteError instanceof Error ? inviteError.message : `Could not ${action} invite.`)
     } finally {
       setHandlingMessageId(null)
@@ -266,7 +287,7 @@ export function InboxContent({
           ) : controller.error && controller.messages.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center px-6 text-center">
               <p className="text-sm font-semibold text-red-400">{controller.error}</p>
-              <Button onClick={controller.loadInbox} variant="outline" className="mt-4">
+              <Button onClick={() => void controller.loadInbox()} variant="outline" className="mt-4">
                 Try again
               </Button>
             </div>

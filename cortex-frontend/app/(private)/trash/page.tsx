@@ -42,6 +42,7 @@ import { useAuth } from "@/components/auth/protected-route"
 import { invalidateDocumentsCache } from "@/lib/documents-cache"
 import { invalidateDashboardCache } from "@/lib/dashboard-cache"
 import { invalidateReportCache } from "@/lib/insights-cache"
+import { invalidateAuditCache } from "@/lib/activity-cache"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -298,6 +299,7 @@ export default function TrashPage() {
         invalidateDocumentsCache(projectId)
         invalidateDashboardCache(projectId)
         invalidateReportCache(projectId)
+        invalidateAuditCache(projectId)
         addToast(data.message || `Successfully restored ${targets.length} item(s)`, "success")
         setSelectedVersionIds(new Set())
         fetchTrashedItems()
@@ -340,6 +342,7 @@ export default function TrashPage() {
         invalidateDocumentsCache(projectId)
         invalidateDashboardCache(projectId)
         invalidateReportCache(projectId)
+        invalidateAuditCache(projectId)
         addToast(data.message || `Successfully erased ${targets.length} item(s) permanently`, "success")
         setSelectedVersionIds(new Set())
         fetchTrashedItems()

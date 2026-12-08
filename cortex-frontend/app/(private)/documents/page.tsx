@@ -57,6 +57,7 @@ import {
 } from "@/lib/documents-cache"
 import { invalidateDashboardCache } from "@/lib/dashboard-cache"
 import { invalidateReportCache } from "@/lib/insights-cache"
+import { invalidateAuditCache } from "@/lib/activity-cache"
 import { wakeIngestionWorker } from "@/lib/wake-ingestion-worker"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -232,6 +233,7 @@ export default function DocumentsPage() {
     invalidateDocumentsCache(projectId)
     invalidateDashboardCache(projectId)
     invalidateReportCache(projectId)
+    invalidateAuditCache(projectId)
   }, [])
 
   // ─── Fetch everything (Stale-While-Revalidate with Browser Cache) ────────

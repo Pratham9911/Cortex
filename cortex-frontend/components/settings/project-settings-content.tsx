@@ -32,6 +32,10 @@ import {
   invalidateReportCache,
 } from "@/lib/insights-cache";
 import { invalidateAgentChatsCache } from "@/lib/agent-chat-cache";
+import {
+  invalidateAuditCache,
+  invalidateNotificationsCache,
+} from "@/lib/activity-cache";
 
 type Project = {
   project_id: number;
@@ -132,6 +136,7 @@ export default function ProjectSettingsContent() {
       invalidateDashboardCache(selectedProject.project_id);
       invalidateAnalyticsCache();
       invalidateReportCache(selectedProject.project_id);
+      invalidateAuditCache(selectedProject.project_id);
       setSelectedProject((prev) => (prev ? { ...prev, name: projectNameInput.trim() } : null));
       setProjectMessage("Project name updated successfully.");
       // Fire storage event so sidebar/header updates project name
@@ -159,6 +164,8 @@ export default function ProjectSettingsContent() {
       invalidateAnalyticsCache();
       invalidateReportCache(selectedProject.project_id);
       invalidateAgentChatsCache(selectedProject.project_id);
+      invalidateAuditCache(selectedProject.project_id);
+      invalidateNotificationsCache(selectedProject.project_id);
       setDeleteOpen(false);
       clearSelectedProject();
     } catch (err) {
@@ -184,6 +191,8 @@ export default function ProjectSettingsContent() {
       invalidateAnalyticsCache();
       invalidateReportCache(selectedProject.project_id);
       invalidateAgentChatsCache(selectedProject.project_id);
+      invalidateAuditCache(selectedProject.project_id);
+      invalidateNotificationsCache(selectedProject.project_id);
       setLeaveOpen(false);
       clearSelectedProject();
     } catch (err) {

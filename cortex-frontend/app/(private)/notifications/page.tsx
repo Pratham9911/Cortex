@@ -3,9 +3,16 @@
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useTheme } from "next-themes"
-import { Bell, CheckCircle2, Loader2, Trash2 } from "lucide-react"
+import { Bell, CheckCircle2, Loader2, RefreshCw, Trash2 } from "lucide-react"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import { useAuth } from "@/components/auth/protected-route"
 import { UserAvatarContents } from "@/components/teams/user-avatar-contents"
+import {
+  emitNotificationsUpdated,
+  readNotificationsCache,
+  writeNotificationsCache,
+  writeNotificationUnreadCountCache,
+} from "@/lib/activity-cache"
 import { cn } from "@/lib/utils"
 
 type Notification = {
@@ -33,37 +40,84 @@ function formatDate(value: string) {
 
 export default function NotificationsPage() {
   const router = useRouter()
+  const { user } = useAuth()
   const { theme } = useTheme()
   const isDark = theme === "dark"
   const apiUrl = process.env.NEXT_PUBLIC_API_URL!
   const [notifications, setNotifications] = useState<Notification[]>([])
   const [loading, setLoading] = useState(true)
+  const [syncing, setSyncing] = useState(false)
   const [error, setError] = useState("")
   const [notificationPendingDeletion, setNotificationPendingDeletion] = useState<Notification | null>(null)
 
-  const loadNotifications = async () => {
-    setLoading(true)
-    try {
-      const token = localStorage.getItem("access_token")
-      const projectId = localStorage.getItem("selected_project_id")
-      if (!token || !projectId) throw new Error("Project context is missing")
-      const response = await fetch(`${apiUrl}/projects/${projectId}/notifications`, { headers: { Authorization: `Bearer ${token}` } })
-      const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(data?.detail || "Could not load notifications")
-      setNotifications(Array.isArray(data.notifications) ? data.notifications : [])
-      setError("")
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not load notifications") } finally { setLoading(false) }
+  const syncNotificationCaches = (projectId: string, list: Notification[]) => {
+    const unread = list.filter((n) => !n.is_read).length
+    writeNotificationsCache(projectId, list, user?.user_id)
+    writeNotificationUnreadCountCache(projectId, unread, user?.user_id)
+    emitNotificationsUpdated(projectId, unread)
   }
 
-  useEffect(() => { void loadNotifications() }, [])
+  const loadNotifications = async (opts?: { forceRefresh?: boolean }) => {
+    const token = localStorage.getItem("access_token")
+    const projectId = localStorage.getItem("selected_project_id")
+    if (!token || !projectId) {
+      setError("Project context is missing")
+      setLoading(false)
+      return
+    }
+
+    const cached = !opts?.forceRefresh
+      ? readNotificationsCache<Notification[]>(projectId, user?.user_id)
+      : null
+
+    if (cached) {
+      setNotifications(cached)
+      setLoading(false)
+    } else if (!opts?.forceRefresh || notifications.length === 0) {
+      setLoading(true)
+    }
+    setSyncing(true)
+
+    try {
+      const response = await fetch(`${apiUrl}/projects/${projectId}/notifications`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(data?.detail || "Could not load notifications")
+      const nextList: Notification[] = Array.isArray(data.notifications) ? data.notifications : []
+      setNotifications(nextList)
+      syncNotificationCaches(projectId, nextList)
+      setError("")
+    } catch (caught) {
+      if (!cached && notifications.length === 0) {
+        setError(caught instanceof Error ? caught.message : "Could not load notifications")
+      }
+    } finally {
+      setLoading(false)
+      setSyncing(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadNotifications()
+  }, [user?.user_id])
 
   const openNotification = async (notification: Notification) => {
     const token = localStorage.getItem("access_token")
     const projectId = localStorage.getItem("selected_project_id")
     if (!token || !projectId || !notification.team_id) return
     if (!notification.is_read) {
-      setNotifications((current) => current.map((item) => item.id === notification.id ? { ...item, is_read: true } : item))
-      await fetch(`${apiUrl}/projects/${projectId}/notifications/${notification.id}/read`, { method: "PATCH", headers: { Authorization: `Bearer ${token}` } })
+      const nextList = notifications.map((item) =>
+        item.id === notification.id ? { ...item, is_read: true } : item
+      )
+      setNotifications(nextList)
+      syncNotificationCaches(projectId, nextList)
+      void fetch(`${apiUrl}/projects/${projectId}/notifications/${notification.id}/read`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}` },
+        keepalive: true,
+      })
     }
     router.push(`/teams/${notification.team_id}?taskId=${notification.reference_id}`)
   }
@@ -73,7 +127,11 @@ export default function NotificationsPage() {
     const projectId = localStorage.getItem("selected_project_id")
     if (!token || !projectId) return
 
-    setNotifications((current) => current.filter((item) => item.id !== notification.id))
+    const prevList = notifications
+    const nextList = prevList.filter((item) => item.id !== notification.id)
+    setNotifications(nextList)
+    syncNotificationCaches(projectId, nextList)
+
     try {
       const response = await fetch(`${apiUrl}/projects/${projectId}/notifications/${notification.id}`, {
         method: "DELETE",
@@ -81,7 +139,11 @@ export default function NotificationsPage() {
       })
       if (!response.ok) throw new Error("Could not delete notification")
     } catch (caught) {
-      setNotifications((current) => [...current, notification].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()))
+      const restored = [...nextList, notification].sort(
+        (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      )
+      setNotifications(restored)
+      syncNotificationCaches(projectId, restored)
       setError(caught instanceof Error ? caught.message : "Could not delete notification")
     }
   }
@@ -105,7 +167,7 @@ export default function NotificationsPage() {
             </div>
             <p className={cn("mt-1 text-xs", isDark ? "text-zinc-400" : "text-slate-500")}>Task assignments and project updates.</p>
           </div>
-          <button type="button" onClick={() => void loadNotifications()} className={cn("rounded-md border px-3 py-2 text-xs font-semibold", isDark ? "border-zinc-700 hover:bg-zinc-900" : "border-slate-200 hover:bg-slate-50")}>Refresh</button>
+          <button type="button" onClick={() => void loadNotifications({ forceRefresh: true })} className={cn("inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold", isDark ? "border-zinc-700 hover:bg-zinc-900" : "border-slate-200 hover:bg-slate-50")}><RefreshCw className={cn("size-3.5", syncing && "animate-spin")} />Refresh</button>
         </div>
       </header>
 

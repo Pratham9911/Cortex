@@ -31,6 +31,7 @@ import { TasksTab } from "@/components/teams/tasks-tab"
 import { TeamTabs, type TeamTabName } from "@/components/teams/team-tabs"
 import { TimelinesTab } from "@/components/teams/timelines-tab"
 import { invalidateDashboardCache } from "@/lib/dashboard-cache"
+import { invalidateAuditCache } from "@/lib/activity-cache"
 
 type TeamMember = {
   user_id: number
@@ -428,6 +429,7 @@ export default function TeamDetailPage() {
     setTeamDescription(data?.team?.description || description)
     setTeamTags(Array.isArray(data?.team?.tags) ? data.team.tags : tags)
     invalidateDashboardCache(projectId)
+    invalidateAuditCache(projectId)
   }
 
   const deleteCurrentTeam = async () => {
@@ -453,6 +455,7 @@ export default function TeamDetailPage() {
     }
 
     invalidateDashboardCache(projectId)
+    invalidateAuditCache(projectId)
     router.replace("/teams")
   }
 
@@ -525,6 +528,7 @@ export default function TeamDetailPage() {
       setMemberDetails(null)
       setConfirmRemove(false)
       invalidateDashboardCache(projectId)
+      invalidateAuditCache(projectId)
       await loadTeam()
     } catch (removeError) {
       setMemberDetailsError(removeError instanceof Error ? removeError.message : "Could not remove member.")
@@ -574,6 +578,7 @@ export default function TeamDetailPage() {
       }
       setPendingMemberRole(null)
       invalidateDashboardCache(projectId)
+      invalidateAuditCache(projectId)
       await loadTeam()
     } catch (roleError) {
       setMemberDetailsError(roleError instanceof Error ? roleError.message : "Could not update member role.")
@@ -606,6 +611,7 @@ export default function TeamDetailPage() {
       setTeamAddResults((current) => current.filter((item) => item.user_id !== person.user_id))
       setTeamAddSuccess(`${person.name} added to ${teamName}.`)
       invalidateDashboardCache(projectId)
+      invalidateAuditCache(projectId)
       await loadTeam()
     } catch (addError) {
       setTeamAddError(addError instanceof Error ? addError.message : "Could not add member to team.")
@@ -632,6 +638,7 @@ export default function TeamDetailPage() {
 
       setMembers((current) => current.filter((item) => item.user_id !== member.user_id))
       invalidateDashboardCache(projectId)
+      invalidateAuditCache(projectId)
     } catch (removeError) {
       setError(removeError instanceof Error ? removeError.message : "Could not remove member from team.")
     } finally {

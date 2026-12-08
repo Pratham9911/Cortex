@@ -8,6 +8,11 @@ import { ProtectedRoute } from "@/components/auth/protected-route"
 import { Sidebar } from "@/components/layout/sidebar"
 import { CortexCommandSearch } from "@/components/search/cortex-command-search"
 import { InboxControllerProvider, useInboxController } from "@/components/inbox/inbox-dialog"
+import {
+  NOTIFICATIONS_UPDATED_EVENT,
+  readNotificationUnreadCountCache,
+  writeNotificationUnreadCountCache,
+} from "@/lib/activity-cache"
 import { cn } from "@/lib/utils"
 
 export default function PrivateLayout({ children }: { children: React.ReactNode }) {
@@ -45,13 +50,48 @@ export default function PrivateLayout({ children }: { children: React.ReactNode 
       const token = localStorage.getItem("access_token")
       const projectId = localStorage.getItem("selected_project_id")
       if (!token || !projectId) return setNotificationUnreadCount(0)
+
+      const cachedCount = readNotificationUnreadCountCache(projectId)
+      if (cachedCount !== null) {
+        setNotificationUnreadCount(cachedCount)
+      }
+
       try {
-        const response = await fetch(`${apiUrl}/projects/${projectId}/notifications?unread_only=true`, { headers: { Authorization: `Bearer ${token}` } })
+        const response = await fetch(`${apiUrl}/projects/${projectId}/notifications?unread_only=true`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+        })
         const data = await response.json().catch(() => ({}))
-        setNotificationUnreadCount(response.ok ? (data.unread_count || 0) : 0)
-      } catch { setNotificationUnreadCount(0) }
+        const nextCount = response.ok ? (data.unread_count || 0) : 0
+        setNotificationUnreadCount(nextCount)
+        if (response.ok) {
+          writeNotificationUnreadCountCache(projectId, nextCount)
+        }
+      } catch {
+        if (cachedCount === null) setNotificationUnreadCount(0)
+      }
     }
+
+    const onNotificationsUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{ projectId?: string | null; unreadCount?: number }>
+      const currentProjectId = localStorage.getItem("selected_project_id")
+      if (
+        custom.detail?.projectId &&
+        currentProjectId &&
+        String(custom.detail.projectId) !== String(currentProjectId)
+      ) {
+        return
+      }
+      if (typeof custom.detail?.unreadCount === "number") {
+        setNotificationUnreadCount(custom.detail.unreadCount)
+      } else {
+        void loadNotificationCount()
+      }
+    }
+
     void loadNotificationCount()
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, onNotificationsUpdated)
+    return () => window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, onNotificationsUpdated)
   }, [apiUrl, pathname])
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 "use client"
 
-import { FormEvent, useEffect, useState } from "react"
+import { FormEvent, useEffect, useRef, useState } from "react"
 import {
   ChevronDown,
   Image as LucideImage,
@@ -10,6 +10,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  X,
 } from "lucide-react"
 import {
   DropdownMenu,
@@ -368,9 +369,20 @@ export function AgentChatSidebar({
   isDark,
   isChatsLoading = false,
 }: AgentChatSidebarProps) {
-  const saved = chats.filter((c) => c.group === "saved")
-  const today = chats.filter((c) => c.group === "today")
-  const yesterday = chats.filter((c) => c.group === "yesterday")
+  const [isSearchOpen, setIsSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState("")
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase()
+  const filteredChats = normalizedQuery
+    ? chats.filter((chat) => chat.title.toLocaleLowerCase().includes(normalizedQuery))
+    : chats
+  const saved = filteredChats.filter((c) => c.group === "saved")
+  const today = filteredChats.filter((c) => c.group === "today")
+  const yesterday = filteredChats.filter((c) => c.group === "yesterday")
+
+  useEffect(() => {
+    if (isSearchOpen) searchInputRef.current?.focus()
+  }, [isSearchOpen])
 
   return (
     <aside
@@ -385,14 +397,61 @@ export function AgentChatSidebar({
         </h2>
         <button
           type="button"
+          aria-label={isSearchOpen ? "Close chat search" : "Search chats"}
+          aria-expanded={isSearchOpen}
+          onClick={() => {
+            if (isSearchOpen) {
+              setSearchQuery("")
+              setIsSearchOpen(false)
+            } else {
+              setIsSearchOpen(true)
+            }
+          }}
           className={cn(
             "rounded-lg p-1.5",
-            isDark ? "text-zinc-400 hover:bg-zinc-800" : "text-slate-500 hover:bg-slate-100"
+            isSearchOpen
+              ? isDark
+                ? "bg-zinc-800 text-white"
+                : "bg-slate-100 text-slate-900"
+              : isDark
+                ? "text-zinc-400 hover:bg-zinc-800"
+                : "text-slate-500 hover:bg-slate-100"
           )}
         >
-          <Search className="size-4" />
+          {isSearchOpen ? <X className="size-4" /> : <Search className="size-4" />}
         </button>
       </div>
+
+      {isSearchOpen && (
+        <div className="mb-2 px-3">
+          <div
+            className={cn(
+              "flex items-center gap-2 rounded-lg border px-2.5",
+              isDark ? "border-zinc-700 bg-zinc-900" : "border-slate-200 bg-white"
+            )}
+          >
+            <Search className={cn("size-3.5 shrink-0", isDark ? "text-zinc-500" : "text-slate-400")} />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  setSearchQuery("")
+                  setIsSearchOpen(false)
+                }
+              }}
+              placeholder="Search chats"
+              aria-label="Search chats by title"
+              className={cn(
+                "h-9 min-w-0 flex-1 bg-transparent text-xs outline-none",
+                isDark ? "text-zinc-100 placeholder:text-zinc-500" : "text-slate-900 placeholder:text-slate-400"
+              )}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="px-3 mb-2">
         <button
@@ -436,7 +495,7 @@ export function AgentChatSidebar({
               showAvatar={false}
             />
             <ChatSection
-              label="Yesterday"
+              label="Earlier"
               items={yesterday}
               activeChatId={activeChatId}
               onSelectChat={onSelectChat}
@@ -445,6 +504,11 @@ export function AgentChatSidebar({
               isDark={isDark}
               showAvatar={false}
             />
+            {normalizedQuery && filteredChats.length === 0 && (
+              <p className={cn("px-2 py-4 text-center text-xs", isDark ? "text-zinc-500" : "text-slate-500")}>
+                No chats found.
+              </p>
+            )}
           </>
         )}
       </ScrollArea>

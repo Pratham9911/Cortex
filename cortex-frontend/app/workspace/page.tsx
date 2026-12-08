@@ -24,6 +24,7 @@ import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { CortexCommandSearch } from "@/components/search/cortex-command-search"
 import { invalidateAnalyticsCache } from "@/lib/insights-cache"
+import { invalidateAuditCache } from "@/lib/activity-cache"
 import {
   Dialog,
   DialogContent,
@@ -197,6 +198,7 @@ function WorkspaceContent() {
         throw new Error(typeof detail === "string" ? detail : "Could not create project.")
       }
       invalidateAnalyticsCache()
+      invalidateAuditCache()
       setCreateOpen(false)
       setNewProjectName("")
       await loadProjects()

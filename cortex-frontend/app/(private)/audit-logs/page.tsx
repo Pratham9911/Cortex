@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useEffect } from "react"
+import React, { useState, useEffect, useCallback, useRef } from "react"
 import { useTheme } from "next-themes"
 import {
   Download, Search, ShieldCheck, CheckCircle2,
@@ -10,6 +10,14 @@ import {
 import {
   ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip
 } from "recharts"
+import { useAuth } from "@/components/auth/protected-route"
+import {
+  invalidateAuditCache,
+  readAuditLogsCache,
+  readAuditStatsCache,
+  writeAuditLogsCache,
+  writeAuditStatsCache,
+} from "@/lib/activity-cache"
 import { cn } from "@/lib/utils"
 import { UserAvatarContents } from "@/components/teams/user-avatar-contents"
 
@@ -120,6 +128,7 @@ interface AuditStats {
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 export default function AuditLogsPage() {
+  const { user } = useAuth()
   const { theme } = useTheme()
   const [mounted, setMounted] = useState(false)
   useEffect(() => { setMounted(true) }, [])
@@ -147,6 +156,7 @@ export default function AuditLogsPage() {
   const [stats, setStats] = useState<AuditStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [statsLoading, setStatsLoading] = useState(true)
+  const [syncing, setSyncing] = useState(false)
   const [exporting, setExporting] = useState(false)
 
   // User Avatars Map
@@ -155,14 +165,70 @@ export default function AuditLogsPage() {
   // Detail Drawer State
   const [selectedLog, setSelectedLog] = useState<AuditLogItem | null>(null)
 
-  // Fetch Stats & Logs
-  const fetchAuditData = async () => {
-    setLoading(true)
-    try {
-      const token = localStorage.getItem("access_token")
-      const projectId = localStorage.getItem("selected_project_id")
-      if (!projectId) return
+  const abortRef = useRef<AbortController | null>(null)
 
+  const filterKey = JSON.stringify({
+    days: selectedDate ? null : days,
+    selectedDate,
+    eventType,
+    actionFilter,
+    statusFilter,
+    resourceFilter,
+    selectedActorId,
+    q: query.trim(),
+  })
+
+  // Fetch Stats & Logs (Stale-While-Revalidate with Browser Cache)
+  const fetchAuditData = useCallback(async (opts?: { forceRefresh?: boolean }) => {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    const token = localStorage.getItem("access_token")
+    const projectId = localStorage.getItem("selected_project_id")
+    if (!projectId || !token) {
+      setLoading(false)
+      setStatsLoading(false)
+      setSyncing(false)
+      return
+    }
+
+    if (opts?.forceRefresh) {
+      invalidateAuditCache(projectId)
+    }
+
+    const cachedStats = !opts?.forceRefresh
+      ? readAuditStatsCache<AuditStats>(projectId, filterKey, user?.user_id)
+      : null
+    const cachedLogs = !opts?.forceRefresh
+      ? readAuditLogsCache<{
+          items: AuditLogItem[]
+          total: number
+          avatars: Record<string, string | null>
+        }>(projectId, filterKey, currentPage, user?.user_id)
+      : null
+
+    if (cachedStats) {
+      setStats(cachedStats)
+      setStatsLoading(false)
+    } else {
+      setStatsLoading(true)
+    }
+
+    if (cachedLogs) {
+      setLogs(cachedLogs.items)
+      setTotalLogs(cachedLogs.total)
+      if (cachedLogs.avatars) {
+        setAvatars((prev) => ({ ...prev, ...cachedLogs.avatars }))
+      }
+      setLoading(false)
+    } else {
+      setLogs([])
+      setLoading(true)
+    }
+    setSyncing(true)
+
+    try {
       const params = new URLSearchParams()
       if (days && !selectedDate) params.set("days", days.toString())
       if (selectedDate) {
@@ -176,59 +242,88 @@ export default function AuditLogsPage() {
       if (selectedActorId !== "all") params.set("actor_user_id", selectedActorId)
       if (query.trim()) params.set("q", query.trim())
 
-      // Fetch stats
-      setStatsLoading(true)
-      fetch(`${apiUrl}/projects/${projectId}/audit-logs/stats?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` }
+      const statsPromise = fetch(`${apiUrl}/projects/${projectId}/audit-logs/stats?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        signal: controller.signal,
       })
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
-          if (data) setStats(data)
+          if (data && !controller.signal.aborted) {
+            setStats(data)
+            writeAuditStatsCache(projectId, filterKey, data, user?.user_id)
+          }
         })
         .catch(() => { })
-        .finally(() => setStatsLoading(false))
+        .finally(() => {
+          if (!controller.signal.aborted) setStatsLoading(false)
+        })
 
-      // Fetch logs page
       params.set("page", currentPage.toString())
       params.set("page_size", pageSize.toString())
 
-      const res = await fetch(`${apiUrl}/projects/${projectId}/audit-logs?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${token}` }
-      })
-
-      if (res.ok) {
+      const logsPromise = fetch(`${apiUrl}/projects/${projectId}/audit-logs?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+        signal: controller.signal,
+      }).then(async (res) => {
+        if (!res.ok || controller.signal.aborted) return
         const data = await res.json()
-        setLogs(data.items || [])
-        setTotalLogs(data.total || 0)
+        const items: AuditLogItem[] = data.items || []
+        const total: number = data.total || 0
+        setLogs(items)
+        setTotalLogs(total)
 
-        // Resolve avatars for actors
         const userIds = Array.from(new Set(
-          (data.items || [])
-            .map((item: AuditLogItem) => item.actor?.user_id)
-            .filter((id: number | null): id is number => id !== null && id !== undefined)
+          items
+            .map((item) => item.actor?.user_id)
+            .filter((id): id is number => id !== null && id !== undefined)
         ))
 
+        let resolvedAvatars: Record<string, string | null> = {}
         if (userIds.length > 0) {
-          fetch(`${apiUrl}/users/avatars?${userIds.map((id) => `user_ids=${id}`).join("&")}`, {
-            headers: { Authorization: `Bearer ${token}` }
-          })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((avData) => {
-              if (avData?.avatars) setAvatars(avData.avatars)
+          try {
+            const avRes = await fetch(`${apiUrl}/users/avatars?${userIds.map((id) => `user_ids=${id}`).join("&")}`, {
+              headers: { Authorization: `Bearer ${token}` },
+              signal: controller.signal,
             })
-            .catch(() => { })
+            if (avRes.ok) {
+              const avData = await avRes.json()
+              if (avData?.avatars) {
+                resolvedAvatars = avData.avatars
+                setAvatars((prev) => ({ ...prev, ...resolvedAvatars }))
+              }
+            }
+          } catch {}
         }
-      }
+
+        writeAuditLogsCache(
+          projectId,
+          filterKey,
+          currentPage,
+          { items, total, avatars: resolvedAvatars },
+          user?.user_id
+        )
+      })
+
+      await Promise.all([statsPromise, logsPromise])
     } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") return
       console.error("Error loading audit logs:", err)
     } finally {
-      setLoading(false)
+      if (!controller.signal.aborted) {
+        setLoading(false)
+        setSyncing(false)
+      }
     }
-  }
+  }, [actionFilter, apiUrl, currentPage, days, eventType, filterKey, pageSize, query, resourceFilter, selectedActorId, selectedDate, statusFilter, user?.user_id])
 
   useEffect(() => {
-    fetchAuditData()
-  }, [currentPage, days, selectedDate, eventType, actionFilter, statusFilter, resourceFilter, selectedActorId, query])
+    void fetchAuditData()
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [fetchAuditData])
 
   // Reset page when filters change
   useEffect(() => {
@@ -356,19 +451,33 @@ export default function AuditLogsPage() {
           </p>
         </div>
 
-        <button
-          onClick={handleExportCSV}
-          disabled={exporting}
-          className={cn(
-            "h-9 px-4 rounded-md text-xs font-semibold flex items-center gap-2 transition-all shadow-sm shrink-0",
-            isDark
-              ? "bg-white hover:bg-zinc-200 text-black"
-              : "bg-black hover:bg-zinc-800 text-white"
-          )}
-        >
-          {exporting ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-          <span>Export Filtered CSV</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => void fetchAuditData({ forceRefresh: true })}
+            disabled={syncing}
+            className={cn(
+              "h-9 px-3 rounded-md text-xs font-semibold border flex items-center gap-2 transition-colors",
+              isDark ? "border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            )}
+          >
+            <RotateCw className={cn("w-3.5 h-3.5", syncing && "animate-spin")} />
+            <span>Refresh</span>
+          </button>
+          <button
+            onClick={handleExportCSV}
+            disabled={exporting}
+            className={cn(
+              "h-9 px-4 rounded-md text-xs font-semibold flex items-center gap-2 transition-all shadow-sm shrink-0",
+              isDark
+                ? "bg-white hover:bg-zinc-200 text-black"
+                : "bg-black hover:bg-zinc-800 text-white"
+            )}
+          >
+            {exporting ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            <span>Export Filtered CSV</span>
+          </button>
+        </div>
       </div>
 
       {/* ── 2. KPI METRICS CARDS ────────────────────────────────────────────── */}
