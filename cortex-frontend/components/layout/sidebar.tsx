@@ -562,7 +562,7 @@ function SidebarContent({
                   </p>
                   <button
                     onClick={() => {
-                      router.push("/settings/billing")
+                      window.location.assign("https://www.cortexagent.site/#pricing")
                       setProfileOpen(false)
                     }}
                     className={cn(
