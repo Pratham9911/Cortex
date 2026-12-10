@@ -58,6 +58,10 @@ import {
 import { invalidateDashboardCache } from "@/lib/dashboard-cache"
 import { invalidateReportCache } from "@/lib/insights-cache"
 import { invalidateAuditCache } from "@/lib/activity-cache"
+import {
+  uploadDocumentVersion,
+  uploadProjectDocument,
+} from "@/lib/document-upload"
 import { wakeIngestionWorker } from "@/lib/wake-ingestion-worker"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -663,19 +667,19 @@ export default function DocumentsPage() {
     setUploadVerError("")
     try {
       const token = localStorage.getItem("access_token")
-      const form = new FormData()
-      form.append("file", uploadVerFile)
-      const res = await fetch(`${apiUrl}/documents/${selectedDoc.document_id}/versions/upload`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form
+      const outcome = await uploadDocumentVersion({
+        apiUrl,
+        token,
+        documentId: selectedDoc.document_id,
+        file: uploadVerFile,
       })
-      if (!res.ok) {
-        const e = await res.json().catch(() => ({}))
-        const limit = parseDocumentPlanLimit(e.detail)
-        if (limit) {
+      if (!outcome.ok) {
+        if ("limit" in outcome) {
           setUploadVersionOpen(false)
-          setUploadLimit(limit)
+          setUploadLimit(outcome.limit)
+        } else {
+          setUploadVerError(outcome.error)
         }
-        else setUploadVerError(typeof e.detail === "string" ? e.detail : "Upload failed")
         return
       }
       setUploadVersionOpen(false)
@@ -684,8 +688,6 @@ export default function DocumentsPage() {
       fetchDocVersions(selectedDoc.document_id)
       fetchAll({ silent: true, forceRefresh: true })
       setUploadComplete(true)
-    } catch {
-      setUploadVerError("Something went wrong")
     } finally {
       setUploadVerLoading(false)
     }
@@ -742,30 +744,29 @@ export default function DocumentsPage() {
     try {
       const token = localStorage.getItem("access_token")
       const projectId = localStorage.getItem("selected_project_id")
-      const form = new FormData()
-      form.append("title", uploadTitle.trim())
-      form.append("description", uploadDescription)
-      form.append("tags", uploadTags)
-      form.append("download_access_level", uploadDownloadAccess)
-      form.append("search_access_level", uploadSearchAccess)
-      form.append("allowed_team_ids", chosenTeams.join(","))
-      form.append("file", uploadFile)
-      const res = await fetch(`${apiUrl}/projects/${projectId}/documents/upload`, {
-        method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form
+      const outcome = await uploadProjectDocument({
+        apiUrl,
+        token,
+        projectId,
+        file: uploadFile,
+        title: uploadTitle,
+        description: uploadDescription,
+        tags: uploadTags,
+        downloadAccessLevel: uploadDownloadAccess,
+        searchAccessLevel: uploadSearchAccess,
+        allowedTeamIds: chosenTeams,
       })
-      if (!res.ok) {
-        const e = await res.json().catch(() => ({}))
-        const limit = parseDocumentPlanLimit(e.detail)
-        if (limit) {
+      if (!outcome.ok) {
+        if ("limit" in outcome) {
           setUploadOpen(false)
-          setUploadLimit(limit)
+          setUploadLimit(outcome.limit)
         } else {
-          setUploadError(typeof e.detail === "string" ? e.detail : "Upload failed")
+          setUploadError(outcome.error)
         }
         return
       }
       setUploadOpen(false); resetUpload(); invalidateProjectDocsCache(); fetchAll({ silent: true, forceRefresh: true }); setUploadComplete(true)
-    } catch { setUploadError("Something went wrong") } finally { setUploadLoading(false) }
+    } finally { setUploadLoading(false) }
   }
 
   // ─── Row / column styles ──────────────────────────────────────────────────

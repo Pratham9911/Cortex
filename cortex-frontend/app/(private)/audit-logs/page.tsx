@@ -13,8 +13,10 @@ import {
 import { useAuth } from "@/components/auth/protected-route"
 import {
   invalidateAuditCache,
+  readAuditAvatarsCache,
   readAuditLogsCache,
   readAuditStatsCache,
+  writeAuditAvatarsCache,
   writeAuditLogsCache,
   writeAuditStatsCache,
 } from "@/lib/activity-cache"
@@ -128,7 +130,7 @@ interface AuditStats {
 
 // ─── Main Component ─────────────────────────────────────────────────────────
 export default function AuditLogsPage() {
-  const { user } = useAuth()
+  useAuth()
   const { theme } = useTheme()
   const [mounted, setMounted] = useState(false)
   useEffect(() => { setMounted(true) }, [])
@@ -137,6 +139,7 @@ export default function AuditLogsPage() {
 
   // Core Filters State
   const [query, setQuery] = useState("")
+  const [debouncedQuery, setDebouncedQuery] = useState("")
   const [days, setDays] = useState<number>(30)
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [eventType, setEventType] = useState("all")
@@ -161,11 +164,22 @@ export default function AuditLogsPage() {
 
   // User Avatars Map
   const [avatars, setAvatars] = useState<Record<string, string | null>>({})
+  const avatarsRef = useRef<Record<string, string | null>>({})
 
   // Detail Drawer State
   const [selectedLog, setSelectedLog] = useState<AuditLogItem | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
+
+  // Debounce search text cleanly so typing doesn't spam queries or drop cached rows
+  useEffect(() => {
+    const trimmed = query.trim()
+    if (trimmed === debouncedQuery) return
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed)
+    }, trimmed ? 250 : 0)
+    return () => window.clearTimeout(timer)
+  }, [debouncedQuery, query])
 
   const filterKey = JSON.stringify({
     days: selectedDate ? null : days,
@@ -175,10 +189,10 @@ export default function AuditLogsPage() {
     statusFilter,
     resourceFilter,
     selectedActorId,
-    q: query.trim(),
+    q: debouncedQuery,
   })
 
-  // Fetch Stats & Logs (Stale-While-Revalidate with Browser Cache)
+  // Fetch Stats & Logs (Stale-While-Revalidate with stable JWT-scoped Browser Cache)
   const fetchAuditData = useCallback(async (opts?: { forceRefresh?: boolean }) => {
     abortRef.current?.abort()
     const controller = new AbortController()
@@ -197,21 +211,29 @@ export default function AuditLogsPage() {
       invalidateAuditCache(projectId)
     }
 
+    const cachedAvatars = !opts?.forceRefresh
+      ? readAuditAvatarsCache(projectId)
+      : null
+    if (cachedAvatars) {
+      avatarsRef.current = { ...cachedAvatars, ...avatarsRef.current }
+      setAvatars(avatarsRef.current)
+    }
+
     const cachedStats = !opts?.forceRefresh
-      ? readAuditStatsCache<AuditStats>(projectId, filterKey, user?.user_id)
+      ? readAuditStatsCache<AuditStats>(projectId, filterKey)
       : null
     const cachedLogs = !opts?.forceRefresh
       ? readAuditLogsCache<{
           items: AuditLogItem[]
           total: number
-          avatars: Record<string, string | null>
-        }>(projectId, filterKey, currentPage, user?.user_id)
+          avatars?: Record<string, string | null>
+        }>(projectId, filterKey, currentPage)
       : null
 
     if (cachedStats) {
       setStats(cachedStats)
       setStatsLoading(false)
-    } else {
+    } else if (stats === null) {
       setStatsLoading(true)
     }
 
@@ -219,11 +241,11 @@ export default function AuditLogsPage() {
       setLogs(cachedLogs.items)
       setTotalLogs(cachedLogs.total)
       if (cachedLogs.avatars) {
-        setAvatars((prev) => ({ ...prev, ...cachedLogs.avatars }))
+        avatarsRef.current = { ...avatarsRef.current, ...cachedLogs.avatars }
+        setAvatars(avatarsRef.current)
       }
       setLoading(false)
-    } else {
-      setLogs([])
+    } else if (logs.length === 0) {
       setLoading(true)
     }
     setSyncing(true)
@@ -240,7 +262,7 @@ export default function AuditLogsPage() {
       if (statusFilter !== "all") params.set("status", statusFilter)
       if (resourceFilter !== "all") params.set("resource_type", resourceFilter)
       if (selectedActorId !== "all") params.set("actor_user_id", selectedActorId)
-      if (query.trim()) params.set("q", query.trim())
+      if (debouncedQuery) params.set("q", debouncedQuery)
 
       const statsPromise = fetch(`${apiUrl}/projects/${projectId}/audit-logs/stats?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -251,7 +273,7 @@ export default function AuditLogsPage() {
         .then((data) => {
           if (data && !controller.signal.aborted) {
             setStats(data)
-            writeAuditStatsCache(projectId, filterKey, data, user?.user_id)
+            writeAuditStatsCache(projectId, filterKey, data)
           }
         })
         .catch(() => { })
@@ -274,16 +296,16 @@ export default function AuditLogsPage() {
         setLogs(items)
         setTotalLogs(total)
 
-        const userIds = Array.from(new Set(
+        const missingUserIds = Array.from(new Set(
           items
             .map((item) => item.actor?.user_id)
             .filter((id): id is number => id !== null && id !== undefined)
-        ))
+        )).filter((id) => opts?.forceRefresh || !(String(id) in avatarsRef.current))
 
         let resolvedAvatars: Record<string, string | null> = {}
-        if (userIds.length > 0) {
+        if (missingUserIds.length > 0) {
           try {
-            const avRes = await fetch(`${apiUrl}/users/avatars?${userIds.map((id) => `user_ids=${id}`).join("&")}`, {
+            const avRes = await fetch(`${apiUrl}/users/avatars?${missingUserIds.map((id) => `user_ids=${id}`).join("&")}`, {
               headers: { Authorization: `Bearer ${token}` },
               signal: controller.signal,
             })
@@ -291,7 +313,9 @@ export default function AuditLogsPage() {
               const avData = await avRes.json()
               if (avData?.avatars) {
                 resolvedAvatars = avData.avatars
-                setAvatars((prev) => ({ ...prev, ...resolvedAvatars }))
+                avatarsRef.current = { ...avatarsRef.current, ...resolvedAvatars }
+                setAvatars(avatarsRef.current)
+                writeAuditAvatarsCache(projectId, avatarsRef.current)
               }
             }
           } catch {}
@@ -301,8 +325,7 @@ export default function AuditLogsPage() {
           projectId,
           filterKey,
           currentPage,
-          { items, total, avatars: resolvedAvatars },
-          user?.user_id
+          { items, total, avatars: resolvedAvatars }
         )
       })
 
@@ -316,7 +339,7 @@ export default function AuditLogsPage() {
         setSyncing(false)
       }
     }
-  }, [actionFilter, apiUrl, currentPage, days, eventType, filterKey, pageSize, query, resourceFilter, selectedActorId, selectedDate, statusFilter, user?.user_id])
+  }, [actionFilter, apiUrl, currentPage, days, debouncedQuery, eventType, filterKey, pageSize, resourceFilter, selectedActorId, selectedDate, statusFilter])
 
   useEffect(() => {
     void fetchAuditData()
@@ -328,7 +351,7 @@ export default function AuditLogsPage() {
   // Reset page when filters change
   useEffect(() => {
     setCurrentPage(1)
-  }, [days, selectedDate, eventType, actionFilter, statusFilter, resourceFilter, selectedActorId, query])
+  }, [days, selectedDate, eventType, actionFilter, statusFilter, resourceFilter, selectedActorId, debouncedQuery])
 
   // Filtered Export to CSV (strictly currently visible/filtered dataset)
   const handleExportCSV = async () => {

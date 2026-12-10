@@ -393,19 +393,11 @@ def get_audit_log_stats(
         end_date=end_date
     )
 
-    total_events = base_query.count()
-    success_events = base_query.filter(AuditLog.status == "success").count()
-    failed_events = base_query.filter(AuditLog.status == "failed").count()
-
-    creates_count = base_query.filter(AuditLog.action == "create").count()
-    updates_count = base_query.filter(AuditLog.action == "update").count()
-    deletes_count = base_query.filter(AuditLog.action == "delete").count()
-    system_count = base_query.filter(AuditLog.action == "system").count()
-
     daily_rows = (
         base_query.with_entities(
             func.date(AuditLog.created_at).label("day"),
             func.count(AuditLog.log_id).label("total"),
+            func.sum(case((AuditLog.status == "success", 1), else_=0)).label("success_cnt"),
             func.sum(case((AuditLog.action == "create", 1), else_=0)).label("creates"),
             func.sum(case((AuditLog.action == "update", 1), else_=0)).label("updates"),
             func.sum(case((AuditLog.action == "delete", 1), else_=0)).label("deletes"),
@@ -416,6 +408,14 @@ def get_audit_log_stats(
         .order_by(func.date(AuditLog.created_at).asc())
         .all()
     )
+
+    total_events = sum(int(r.total or 0) for r in daily_rows)
+    success_events = sum(int(r.success_cnt or 0) for r in daily_rows)
+    failed_events = sum(int(r.failed_cnt or 0) for r in daily_rows)
+    creates_count = sum(int(r.creates or 0) for r in daily_rows)
+    updates_count = sum(int(r.updates or 0) for r in daily_rows)
+    deletes_count = sum(int(r.deletes or 0) for r in daily_rows)
+    system_count = sum(int(r.system_cnt or 0) for r in daily_rows)
 
     daily_activity = [
         {

@@ -5,6 +5,7 @@ import {
 } from "./browser-cache"
 
 const ACTIVITY_CACHE_TTL_MS = 30 * 60 * 1000 // 30 minutes (always revalidated in background)
+const AUDIT_CACHE_TTL_MS = 60 * 60 * 1000 // 60 minutes (always revalidated in background)
 
 export const NOTIFICATIONS_UPDATED_EVENT = "cortex-notifications-updated"
 
@@ -134,6 +135,31 @@ function buildAuditLogsKey(
   return `audit:p:${projectId}:u:${getUserScope(userId)}:logs:${page}:${filterKey}`
 }
 
+function buildAuditAvatarsKey(
+  projectId: string | number,
+  userId?: number | null
+): string {
+  return `audit:p:${projectId}:u:${getUserScope(userId)}:avatars`
+}
+
+export function readAuditAvatarsCache(
+  projectId: string | number,
+  userId?: number | null
+): Record<string, string | null> | null {
+  return getBrowserCache<Record<string, string | null>>(
+    buildAuditAvatarsKey(projectId, userId),
+    AUDIT_CACHE_TTL_MS
+  )
+}
+
+export function writeAuditAvatarsCache(
+  projectId: string | number,
+  avatars: Record<string, string | null>,
+  userId?: number | null
+): void {
+  setBrowserCache(buildAuditAvatarsKey(projectId, userId), avatars)
+}
+
 export function readAuditStatsCache<T>(
   projectId: string | number,
   filterKey: string,
@@ -141,7 +167,7 @@ export function readAuditStatsCache<T>(
 ): T | null {
   return getBrowserCache<T>(
     buildAuditStatsKey(projectId, filterKey, userId),
-    ACTIVITY_CACHE_TTL_MS
+    AUDIT_CACHE_TTL_MS
   )
 }
 
@@ -162,7 +188,7 @@ export function readAuditLogsCache<T>(
 ): T | null {
   return getBrowserCache<T>(
     buildAuditLogsKey(projectId, filterKey, page, userId),
-    ACTIVITY_CACHE_TTL_MS
+    AUDIT_CACHE_TTL_MS
   )
 }
 

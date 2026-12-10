@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Form
 from sqlalchemy import String, cast, func, text
 from sqlalchemy.orm import Session
+import uuid
 
 from database import SessionLocal
 from document_acl import can_download_document, can_search_document, is_owner_override, is_project_owner, is_document_owner
@@ -113,6 +114,373 @@ def _check_project_document_limits(
 
 def _increment_global_document_upload_metric(db: Session) -> None:
     increment_cortex_global_metrics(db, documents=1)
+
+
+ALLOWED_DOCUMENT_EXTENSIONS = (".pdf", ".md", ".txt", ".docx", ".pptx")
+ALLOWED_ACCESS_LEVELS = ("admin", "member", "none")
+
+
+class DocumentUploadUrlRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=255)
+    file_name: str = Field(..., min_length=1, max_length=255)
+    file_size: int = Field(..., ge=1)
+    mime_type: Optional[str] = Field(default="application/octet-stream", max_length=255)
+    description: str = Field(default="")
+    tags: str = Field(default="")
+    download_access_level: str = Field(default="member")
+    search_access_level: str = Field(default="member")
+    allowed_team_ids: str = Field(..., min_length=1)
+    folder_id: Optional[int] = Field(default=None)
+
+
+class DocumentUploadCompleteRequest(DocumentUploadUrlRequest):
+    storage_path: str = Field(..., min_length=1, max_length=1000)
+
+
+class VersionUploadUrlRequest(BaseModel):
+    file_name: str = Field(..., min_length=1, max_length=255)
+    file_size: int = Field(..., ge=1)
+    mime_type: Optional[str] = Field(default="application/octet-stream", max_length=255)
+
+
+class VersionUploadCompleteRequest(VersionUploadUrlRequest):
+    storage_path: str = Field(..., min_length=1, max_length=1000)
+
+
+def _extract_storage_object_size(info: Any, fallback_size: int) -> int:
+    if isinstance(info, dict):
+        metadata = info.get("metadata")
+        if isinstance(metadata, dict) and metadata.get("size") is not None:
+            try:
+                return int(metadata["size"])
+            except (TypeError, ValueError):
+                pass
+        if info.get("size") is not None:
+            try:
+                return int(info["size"])
+            except (TypeError, ValueError):
+                pass
+    return fallback_size
+
+
+def _validate_document_upload_inputs(
+    db: Session,
+    *,
+    project_id: int,
+    user_id: int,
+    title: str,
+    file_name: str,
+    download_access_level: str,
+    search_access_level: str,
+    allowed_team_ids: str,
+    folder_id: Optional[int],
+    tags: str,
+) -> tuple[list[int], list[str], str]:
+    membership = db.query(ProjectMember).filter(
+        ProjectMember.project_id == project_id,
+        ProjectMember.user_id == user_id,
+    ).first()
+    if not membership or membership.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can upload")
+
+    lowered_name = (file_name or "").lower()
+    if not any(lowered_name.endswith(ext) for ext in ALLOWED_DOCUMENT_EXTENSIONS):
+        raise HTTPException(status_code=400, detail="Unsupported file type")
+
+    if download_access_level not in ALLOWED_ACCESS_LEVELS:
+        raise HTTPException(status_code=400, detail="Invalid download access level")
+    if search_access_level not in ALLOWED_ACCESS_LEVELS:
+        raise HTTPException(status_code=400, detail="Invalid search access level")
+
+    existing_doc = db.query(Document).filter(
+        Document.project_id == project_id,
+        Document.title == title,
+    ).first()
+    if existing_doc:
+        raise HTTPException(
+            status_code=400,
+            detail="Document title already exists in this project",
+        )
+
+    try:
+        parsed_team_ids = [
+            int(team_id.strip())
+            for team_id in allowed_team_ids.split(",")
+            if team_id.strip()
+        ]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid allowed_team_ids format")
+
+    if not parsed_team_ids:
+        raise HTTPException(status_code=400, detail="Document must belong to at least one team")
+
+    existing_teams = db.query(Team).filter(
+        Team.project_id == project_id,
+        Team.team_id.in_(parsed_team_ids),
+    ).all()
+    if len(existing_teams) != len(set(parsed_team_ids)):
+        raise HTTPException(status_code=400, detail="One or more teams are invalid")
+
+    if folder_id is not None:
+        folder = db.query(Folder).filter(
+            Folder.folder_id == folder_id,
+            Folder.project_id == project_id,
+        ).first()
+        if not folder:
+            raise HTTPException(status_code=404, detail="Folder not found")
+
+    tag_list = [tag.strip() for tag in tags.split(",") if tag.strip()] if tags.strip() else []
+    clean_name = safe_filename(file_name) or f"upload_{uuid.uuid4().hex}"
+    return parsed_team_ids, tag_list, clean_name
+
+
+async def _finalize_document_record(
+    *,
+    db: Session,
+    project_id: int,
+    user_id: int,
+    title: str,
+    description: str,
+    tag_list: list[str],
+    folder_id: Optional[int],
+    parsed_team_ids: list[int],
+    download_access_level: str,
+    search_access_level: str,
+    file_name: str,
+    file_size: int,
+    mime_type: Optional[str],
+    file_path: str,
+) -> dict:
+    new_document = Document(
+        project_id=project_id,
+        title=title,
+        description=description,
+        owner_id=user_id,
+        modified_by=user_id,
+        tags=tag_list,
+        folder_id=folder_id,
+        allowed_team_ids=parsed_team_ids,
+        download_access_level=download_access_level,
+        search_access_level=search_access_level,
+    )
+    try:
+        db.add(new_document)
+        db.flush()
+    except Exception as e:
+        db.rollback()
+        try:
+            supabase.storage.from_("documents").remove([file_path])
+        except Exception:
+            pass
+        raise HTTPException(status_code=500, detail=f"Database error during document creation: {str(e)}")
+
+    try:
+        new_version = DocumentVersion(
+            document_id=new_document.document_id,
+            version_number=1,
+            storage_path=file_path,
+            file_name=file_name,
+            mime_type=mime_type,
+            file_size=file_size,
+            is_active=True,
+            status="pending",
+            uploaded_by=user_id,
+            activated_by=user_id,
+            activated_at=func.now(),
+        )
+        db.add(new_version)
+        db.flush()
+    except Exception as e:
+        db.rollback()
+        try:
+            supabase.storage.from_("documents").remove([file_path])
+        except Exception:
+            pass
+        raise HTTPException(status_code=500, detail=f"Error creating document version: {str(e)}")
+
+    AuditService.record_event(
+        db=db,
+        project_id=project_id,
+        event_type="document",
+        resource_type="document",
+        resource_id=new_document.document_id,
+        action="create",
+        actor_user_id=user_id,
+        after={"title": title, "folder_id": folder_id},
+        metadata={
+            "filename": file_name,
+            "file_size": file_size,
+            "mime_type": mime_type,
+            "version": 1,
+        },
+        description=f"User {{user:{user_id}}} created document {{document:{new_document.document_id}}}",
+    )
+
+    if folder_id is not None:
+        folder = db.query(Folder).filter(Folder.folder_id == folder_id).first()
+        if folder:
+            folder.last_modified = func.now()
+            folder.modified_by = user_id
+
+    try:
+        _increment_global_document_upload_metric(db)
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        try:
+            supabase.storage.from_("documents").remove([file_path])
+        except Exception:
+            pass
+        raise HTTPException(status_code=500, detail=f"Error finalizing document upload: {str(e)}")
+
+    try:
+        await enqueue_document_ingestion(
+            document_id=new_document.document_id,
+            version_id=new_version.version_id,
+            project_id=project_id,
+            storage_path=file_path,
+        )
+    except Exception as e:
+        print("Failed to enqueue ingestion job:", e)
+        try:
+            new_version.status = "failed"
+            db.commit()
+        except Exception as status_error:
+            db.rollback()
+            print("Failed to mark version as failed:", status_error)
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Document was uploaded, but the "
+                "ingestion job could not be queued. "
+                "The document is marked as failed and "
+                "can be retried."
+            ),
+        )
+
+    return {
+        "message": "Document uploaded successfully",
+        "document_id": new_document.document_id,
+        "version": 1,
+        "folder_id": folder_id,
+        "allowed_team_ids": parsed_team_ids,
+        "download_access_level": download_access_level,
+        "search_access_level": search_access_level,
+        "path": file_path,
+        "status": "processing",
+    }
+
+
+@router.post("/projects/{project_id}/documents/upload-url")
+def create_document_upload_url(
+    project_id: int,
+    body: DocumentUploadUrlRequest,
+    user_id: int = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    _, _, clean_name = _validate_document_upload_inputs(
+        db,
+        project_id=project_id,
+        user_id=user_id,
+        title=body.title.strip(),
+        file_name=body.file_name,
+        download_access_level=body.download_access_level,
+        search_access_level=body.search_access_level,
+        allowed_team_ids=body.allowed_team_ids,
+        folder_id=body.folder_id,
+        tags=body.tags,
+    )
+    _check_project_document_limits(
+        db,
+        project_id,
+        body.file_size,
+        creating_document=True,
+    )
+
+    storage_path = f"{project_id}/uploads/{uuid.uuid4().hex}/{clean_name}"
+    try:
+        signed = supabase.storage.from_("documents").create_signed_upload_url(storage_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to prepare upload URL: {str(e)}")
+
+    return {
+        "storage_path": signed["path"],
+        "signed_url": signed["signed_url"],
+        "token": signed["token"],
+    }
+
+
+@router.post("/projects/{project_id}/documents/upload-complete")
+async def complete_document_upload(
+    project_id: int,
+    body: DocumentUploadCompleteRequest,
+    user_id: int = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    expected_prefix = f"{project_id}/uploads/"
+    if (
+        not body.storage_path.startswith(expected_prefix)
+        or ".." in body.storage_path
+    ):
+        raise HTTPException(status_code=400, detail="Invalid upload storage path")
+
+    parsed_team_ids, tag_list, _ = _validate_document_upload_inputs(
+        db,
+        project_id=project_id,
+        user_id=user_id,
+        title=body.title.strip(),
+        file_name=body.file_name,
+        download_access_level=body.download_access_level,
+        search_access_level=body.search_access_level,
+        allowed_team_ids=body.allowed_team_ids,
+        folder_id=body.folder_id,
+        tags=body.tags,
+    )
+
+    try:
+        info = supabase.storage.from_("documents").info(body.storage_path)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Uploaded file was not found in storage: {str(e)}")
+
+    actual_size = _extract_storage_object_size(info, body.file_size)
+    if actual_size <= 0:
+        try:
+            supabase.storage.from_("documents").remove([body.storage_path])
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    try:
+        _check_project_document_limits(
+            db,
+            project_id,
+            actual_size,
+            creating_document=True,
+        )
+    except HTTPException:
+        db.rollback()
+        try:
+            supabase.storage.from_("documents").remove([body.storage_path])
+        except Exception:
+            pass
+        raise
+
+    return await _finalize_document_record(
+        db=db,
+        project_id=project_id,
+        user_id=user_id,
+        title=body.title.strip(),
+        description=body.description,
+        tag_list=tag_list,
+        folder_id=body.folder_id,
+        parsed_team_ids=parsed_team_ids,
+        download_access_level=body.download_access_level,
+        search_access_level=body.search_access_level,
+        file_name=body.file_name,
+        file_size=actual_size,
+        mime_type=body.mime_type or "application/octet-stream",
+        file_path=body.storage_path,
+    )
 
 
 @router.post("/projects/{project_id}/documents/upload")
@@ -693,6 +1061,264 @@ def list_documents(
         })
 
     return result
+
+
+def _validate_version_upload_inputs(
+    db: Session,
+    *,
+    document_id: int,
+    user_id: int,
+    original_filename: str,
+) -> tuple[Document, int, int, str]:
+    document = db.query(Document).filter(
+        Document.document_id == document_id
+    ).with_for_update().first()
+    if not document:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    project_id = document.project_id
+    membership = db.query(ProjectMember).filter(
+        ProjectMember.project_id == project_id,
+        ProjectMember.user_id == user_id,
+    ).first()
+    user = db.query(User).filter(User.user_id == user_id).first()
+
+    if not membership or membership.role != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can upload new version")
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    project = db.query(Project).filter(Project.project_id == project_id).first()
+    if (
+        document.search_access_level == "none"
+        and not is_owner_override(project, document, user_id)
+    ):
+        raise HTTPException(status_code=403, detail="Access denied")
+
+    if not original_filename:
+        raise HTTPException(status_code=400, detail="Filename is required")
+    if not any(original_filename.lower().endswith(ext) for ext in ALLOWED_DOCUMENT_EXTENSIONS):
+        raise HTTPException(status_code=400, detail="Unsupported file type")
+
+    latest_version = db.query(DocumentVersion).filter(
+        DocumentVersion.document_id == document_id,
+        DocumentVersion.is_deleted == False,
+    ).order_by(DocumentVersion.version_number.desc()).first()
+    if not latest_version:
+        raise HTTPException(status_code=400, detail="Cannot upload version to fully deleted document")
+
+    next_version = latest_version.version_number + 1
+    clean_name = safe_filename(original_filename) or f"upload_{uuid.uuid4().hex}"
+    return document, project_id, next_version, clean_name
+
+
+async def _finalize_version_record(
+    *,
+    db: Session,
+    document: Document,
+    project_id: int,
+    user_id: int,
+    next_version: int,
+    file_path: str,
+    original_filename: str,
+    mime_type: str,
+    file_size: int,
+) -> dict:
+    try:
+        new_version = DocumentVersion(
+            document_id=document.document_id,
+            version_number=next_version,
+            storage_path=file_path,
+            file_name=original_filename,
+            mime_type=mime_type,
+            file_size=file_size,
+            is_active=False,
+            status="pending",
+            uploaded_by=user_id,
+            is_deleted=False,
+        )
+        db.add(new_version)
+        db.flush()
+        version_id = new_version.version_id
+
+        AuditService.record_event(
+            db=db,
+            project_id=project_id,
+            event_type="document",
+            resource_type="version",
+            resource_id=version_id,
+            action="create",
+            actor_user_id=user_id,
+            after={"version_number": next_version},
+            metadata={
+                "document_id": document.document_id,
+                "version_number": next_version,
+                "filename": original_filename,
+                "file_size": file_size,
+            },
+            description=f"User {{user:{user_id}}} uploaded version {next_version} for document {{document:{document.document_id}}}",
+        )
+
+        document.last_modified = func.now()
+        document.modified_by = user_id
+        if document.folder_id is not None:
+            folder = db.query(Folder).filter(Folder.folder_id == document.folder_id).first()
+            if folder:
+                folder.last_modified = func.now()
+                folder.modified_by = user_id
+
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        if file_path:
+            try:
+                supabase.storage.from_("documents").remove([file_path])
+            except Exception as cleanup_error:
+                print("Storage cleanup failed:", cleanup_error)
+        raise
+    except Exception as e:
+        db.rollback()
+        if file_path:
+            try:
+                supabase.storage.from_("documents").remove([file_path])
+            except Exception as cleanup_error:
+                print("Storage cleanup failed:", cleanup_error)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to create new document version: {str(e)}",
+        )
+
+    try:
+        await enqueue_document_ingestion(
+            document_id=document.document_id,
+            version_id=version_id,
+            project_id=project_id,
+            storage_path=file_path,
+        )
+    except Exception as e:
+        print("Failed to enqueue ingestion job:", e)
+        try:
+            version = db.query(DocumentVersion).filter(
+                DocumentVersion.version_id == version_id
+            ).first()
+            if version:
+                version.status = "failed"
+                db.commit()
+        except Exception as status_error:
+            db.rollback()
+            print("Failed to mark version as failed:", status_error)
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "New version was uploaded, but the "
+                "ingestion job could not be queued. "
+                "The version is marked as failed and "
+                "can be retried."
+            ),
+        )
+
+    return {
+        "message": "New version uploaded successfully",
+        "document_id": document.document_id,
+        "version": next_version,
+        "version_id": version_id,
+        "file_name": original_filename,
+        "status": "pending",
+    }
+
+
+@router.post("/documents/{document_id}/versions/upload-url")
+def create_version_upload_url(
+    document_id: int,
+    body: VersionUploadUrlRequest,
+    user_id: int = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    document, project_id, next_version, clean_name = _validate_version_upload_inputs(
+        db,
+        document_id=document_id,
+        user_id=user_id,
+        original_filename=body.file_name,
+    )
+    _check_project_document_limits(
+        db,
+        project_id,
+        body.file_size,
+        creating_document=False,
+    )
+
+    storage_path = f"{project_id}/versions/{document.document_id}/v{next_version}_{uuid.uuid4().hex}_{clean_name}"
+    try:
+        signed = supabase.storage.from_("documents").create_signed_upload_url(storage_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to prepare version upload URL: {str(e)}")
+
+    return {
+        "storage_path": signed["path"],
+        "signed_url": signed["signed_url"],
+        "token": signed["token"],
+    }
+
+
+@router.post("/documents/{document_id}/versions/upload-complete")
+async def complete_version_upload(
+    document_id: int,
+    body: VersionUploadCompleteRequest,
+    user_id: int = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    document, project_id, next_version, _ = _validate_version_upload_inputs(
+        db,
+        document_id=document_id,
+        user_id=user_id,
+        original_filename=body.file_name,
+    )
+    expected_prefix = f"{project_id}/versions/{document.document_id}/"
+    if (
+        not body.storage_path.startswith(expected_prefix)
+        or ".." in body.storage_path
+    ):
+        raise HTTPException(status_code=400, detail="Invalid upload storage path")
+
+    try:
+        info = supabase.storage.from_("documents").info(body.storage_path)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Uploaded file was not found in storage: {str(e)}")
+
+    actual_size = _extract_storage_object_size(info, body.file_size)
+    if actual_size <= 0:
+        try:
+            supabase.storage.from_("documents").remove([body.storage_path])
+        except Exception:
+            pass
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    try:
+        _check_project_document_limits(
+            db,
+            project_id,
+            actual_size,
+            creating_document=False,
+        )
+    except HTTPException:
+        db.rollback()
+        try:
+            supabase.storage.from_("documents").remove([body.storage_path])
+        except Exception:
+            pass
+        raise
+
+    return await _finalize_version_record(
+        db=db,
+        document=document,
+        project_id=project_id,
+        user_id=user_id,
+        next_version=next_version,
+        file_path=body.storage_path,
+        original_filename=body.file_name,
+        mime_type=body.mime_type or "application/octet-stream",
+        file_size=actual_size,
+    )
 
 
 @router.post("/documents/{document_id}/versions/upload")
