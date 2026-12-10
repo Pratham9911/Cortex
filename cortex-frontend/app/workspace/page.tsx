@@ -5,17 +5,16 @@ import Image from "next/image"
 import { useRouter } from "next/navigation"
 import { useTheme } from "next-themes"
 import {
+  CheckCircle2,
   EllipsisVertical,
   Grid3X3,
   HelpCircle,
   Inbox,
-  Lightbulb,
   List,
+  MessageSquarePlus,
   Plus,
   Search,
   Settings,
-  FlaskConical,
-  ScrollText,
   FolderLock,
 } from "lucide-react"
 import { ProtectedRoute, useAuth } from "@/components/auth/protected-route"
@@ -23,6 +22,8 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { CortexCommandSearch } from "@/components/search/cortex-command-search"
+import { ProfileSettingsDialog } from "@/components/settings/profile-settings-dialog"
+import { getBrowserCache, setBrowserCache } from "@/lib/browser-cache"
 import { invalidateAnalyticsCache } from "@/lib/insights-cache"
 import { invalidateAuditCache } from "@/lib/activity-cache"
 import {
@@ -79,6 +80,13 @@ function WorkspaceContent() {
   const [view, setView] = useState<"grid" | "list">("grid")
   const [sortBy, setSortBy] = useState<"name" | "recent">("name")
   const [profileOpen, setProfileOpen] = useState(false)
+  const [profileSettingsOpen, setProfileSettingsOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [feedbackCategory, setFeedbackCategory] = useState<"general" | "bug" | "feature" | "ux">("general")
+  const [feedbackText, setFeedbackText] = useState("")
+  const [feedbackSubmitting, setFeedbackSubmitting] = useState(false)
+  const [feedbackError, setFeedbackError] = useState("")
+  const [feedbackSuccess, setFeedbackSuccess] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [projectLimit, setProjectLimit] = useState<ProjectLimit | null>(null)
   const [commandOpen, setCommandOpen] = useState(false)
@@ -111,19 +119,32 @@ function WorkspaceContent() {
 
   const isDark = mounted ? theme === "dark" : true
 
-  const loadProjects = async () => {
-    setLoading(true)
+  const projectsCacheKey = `workspace:projects:u:${user?.user_id ?? "default"}`
+
+  const loadProjects = async (opts?: { silent?: boolean; forceRefresh?: boolean }) => {
+    const cached = !opts?.forceRefresh ? getBrowserCache<Project[]>(projectsCacheKey) : null
+    if (cached) {
+      setProjects(cached)
+      setLoading(false)
+    } else if (!opts?.silent) {
+      setLoading(true)
+    }
     setError("")
     try {
       const token = localStorage.getItem("access_token")
       const res = await fetch(`${apiUrl}/getprojects`, {
         headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
       })
       if (!res.ok) throw new Error("failed")
       const data = await res.json()
-      setProjects(Array.isArray(data) ? data : [])
+      const nextProjects = Array.isArray(data) ? data : []
+      setProjects(nextProjects)
+      setBrowserCache(projectsCacheKey, nextProjects)
     } catch {
-      setError("Could not load projects right now.")
+      if (!cached && projects.length === 0) {
+        setError("Could not load projects right now.")
+      }
     } finally {
       setLoading(false)
     }
@@ -133,11 +154,14 @@ function WorkspaceContent() {
     // Wake the Render backend on workspace mount (post-login).
     // Fire-and-forget — polls / every 10 s up to 12 times (2 min max).
     wakeBackend()
-    loadProjects()
+    void loadProjects()
   }, [])
 
 
-  const inbox = useInboxController({ apiUrl, onInviteHandled: loadProjects })
+  const inbox = useInboxController({
+    apiUrl,
+    onInviteHandled: () => loadProjects({ silent: true, forceRefresh: true }),
+  })
 
   const filteredProjects = useMemo(() => {
     const byName = projects.filter((p) => p.name.toLowerCase().includes(query.toLowerCase()))
@@ -201,11 +225,60 @@ function WorkspaceContent() {
       invalidateAuditCache()
       setCreateOpen(false)
       setNewProjectName("")
-      await loadProjects()
+      await loadProjects({ silent: true, forceRefresh: true })
     } catch (error) {
       setError(error instanceof Error ? error.message : "Could not create project.")
     } finally {
       setCreating(false)
+    }
+  }
+
+  const openFeedbackDialog = () => {
+    setFeedbackError("")
+    setFeedbackSuccess(false)
+    setFeedbackOpen(true)
+  }
+
+  const submitFeedback = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmed = feedbackText.trim()
+    if (trimmed.length < 3) {
+      setFeedbackError("Please write at least 3 characters before sending.")
+      return
+    }
+
+    const token = localStorage.getItem("access_token")
+    if (!token) {
+      setFeedbackError("Your session has expired. Please sign in again.")
+      return
+    }
+
+    setFeedbackSubmitting(true)
+    setFeedbackError("")
+    try {
+      const res = await fetch(`${apiUrl}/feedback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          feedback: trimmed,
+          category: feedbackCategory,
+        }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok) {
+        throw new Error(typeof data?.detail === "string" ? data.detail : "Could not send feedback right now.")
+      }
+
+      setFeedbackText("")
+      setFeedbackCategory("general")
+      setFeedbackSuccess(true)
+    } catch (err) {
+      setFeedbackError(err instanceof Error ? err.message : "Could not send feedback right now.")
+    } finally {
+      setFeedbackSubmitting(false)
     }
   }
 
@@ -225,8 +298,16 @@ function WorkspaceContent() {
           </div>
 
           <div className="flex items-center gap-3">
-            <button className={cn("hidden md:block text-sm font-medium", isDark ? "text-zinc-200 hover:text-white" : "text-slate-700 hover:text-slate-900")}>Feedback</button>
             <button
+              type="button"
+              onClick={openFeedbackDialog}
+              className={cn("hidden md:inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors", isDark ? "border-zinc-700 text-zinc-200 hover:border-zinc-500 hover:text-white" : "border-slate-300 text-slate-700 hover:border-slate-400 hover:text-slate-900")}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span>Feedback</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setCommandOpen(true)}
               className={cn(
                 "hidden md:flex h-9 items-center gap-2 rounded-full border px-4",
@@ -254,9 +335,6 @@ function WorkspaceContent() {
             >
               <HelpCircle className="h-4 w-4" />
             </button>
-            <button className={cn("hidden md:grid h-9 w-9 place-items-center rounded-full border", isDark ? "border-zinc-700 text-zinc-300" : "border-slate-300 text-slate-600")}>
-              <Lightbulb className="h-4 w-4" />
-            </button>
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -280,8 +358,8 @@ function WorkspaceContent() {
                 <DropdownMenuItem onClick={() => router.push("/docs?topic=faqs-troubleshooting")}>
                   <HelpCircle className="h-4 w-4" /> Help &amp; FAQs
                 </DropdownMenuItem>
-                <DropdownMenuItem>
-                  <Lightbulb className="h-4 w-4" /> Feedback
+                <DropdownMenuItem onClick={openFeedbackDialog}>
+                  <MessageSquarePlus className="h-4 w-4" /> Feedback
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -319,30 +397,31 @@ function WorkspaceContent() {
                   </div>
 
                   <div className="space-y-1 border-b p-2">
-                    <button className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm font-semibold", isDark ? "bg-zinc-700/40 text-zinc-100" : "bg-slate-100 text-slate-900")}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileOpen(false)
+                        setProfileSettingsOpen(true)
+                      }}
+                      className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm font-semibold transition-colors", isDark ? "text-zinc-100 hover:bg-zinc-800" : "text-slate-900 hover:bg-slate-100")}
+                    >
                       <Settings className="h-4 w-4" /> Account preferences
-                    </button>
-                    <button className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm", isDark ? "text-zinc-300 hover:bg-zinc-800" : "text-slate-700 hover:bg-slate-50")}>
-                      <FlaskConical className="h-4 w-4" /> Feature previews
-                    </button>
-                    <button className={cn("flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm", isDark ? "text-zinc-300 hover:bg-zinc-800" : "text-slate-700 hover:bg-slate-50")}>
-                      <ScrollText className="h-4 w-4" /> Changelog
                     </button>
                   </div>
 
                   <div className="border-b px-5 py-4">
                     <p className={cn("mb-2 text-sm", isDark ? "text-zinc-400" : "text-slate-500")}>Theme</p>
                     <div className="space-y-1">
-                      <button onClick={() => setTheme("dark")} className={cn("block w-full rounded-md px-3 py-2 text-left text-sm", theme === "dark" ? (isDark ? "bg-zinc-700/40 text-white" : "bg-slate-100 text-slate-900") : (isDark ? "text-zinc-300 hover:bg-zinc-800" : "text-slate-700 hover:bg-slate-50"))}>
+                      <button type="button" onClick={() => setTheme("dark")} className={cn("block w-full rounded-md px-3 py-2 text-left text-sm", theme === "dark" ? (isDark ? "bg-zinc-700/40 text-white" : "bg-slate-100 text-slate-900") : (isDark ? "text-zinc-300 hover:bg-zinc-800" : "text-slate-700 hover:bg-slate-50"))}>
                         Dark
                       </button>
-                      <button onClick={() => setTheme("light")} className={cn("block w-full rounded-md px-3 py-2 text-left text-sm", theme === "light" ? (isDark ? "bg-zinc-700/40 text-white" : "bg-slate-100 text-slate-900") : (isDark ? "text-zinc-300 hover:bg-zinc-800" : "text-slate-700 hover:bg-slate-50"))}>
+                      <button type="button" onClick={() => setTheme("light")} className={cn("block w-full rounded-md px-3 py-2 text-left text-sm", theme === "light" ? (isDark ? "bg-zinc-700/40 text-white" : "bg-slate-100 text-slate-900") : (isDark ? "text-zinc-300 hover:bg-zinc-800" : "text-slate-700 hover:bg-slate-50"))}>
                         Light
                       </button>
                     </div>
                   </div>
 
-                  <button onClick={logout} className={cn("w-full px-5 py-4 text-left text-base", isDark ? "text-zinc-100 hover:bg-zinc-800" : "text-slate-900 hover:bg-slate-50")}>
+                  <button type="button" onClick={logout} className={cn("w-full px-5 py-4 text-left text-base", isDark ? "text-zinc-100 hover:bg-zinc-800" : "text-slate-900 hover:bg-slate-50")}>
                     Log out
                   </button>
                 </div>
@@ -544,31 +623,151 @@ function WorkspaceContent() {
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className={cn("sm:max-w-md font-quicksand", isDark ? "border-zinc-700 bg-[#171920] text-white" : "")} style={{ fontWeight: 400 }}>
-          <DialogHeader>
-            <DialogTitle className="text-xl font-bold">Create new project</DialogTitle>
-            <DialogDescription className={cn(isDark ? "text-zinc-400" : "text-slate-600")}>
-              Give your project a clear name. You can rename it later.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2">
-            <label className={cn("text-sm font-semibold", isDark ? "text-zinc-300" : "text-slate-700")}>Project name</label>
-            <Input
-              value={newProjectName}
-              onChange={(e) => setNewProjectName(e.target.value)}
-              placeholder="e.g. cortex-db"
-              className={cn(isDark ? "border-zinc-700 bg-[#111318] text-white placeholder:text-zinc-500" : "")}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={createProject} disabled={creating} className="bg-sky-500 text-white hover:bg-sky-400">
-              {creating ? "Creating..." : "Create project"}
-            </Button>
-          </DialogFooter>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              void createProject()
+            }}
+            className="space-y-4"
+          >
+            <DialogHeader>
+              <DialogTitle className="text-xl font-bold">Create new project</DialogTitle>
+              <DialogDescription className={cn(isDark ? "text-zinc-400" : "text-slate-600")}>
+                Give your project a clear name. You can rename it later.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <label className={cn("text-sm font-semibold", isDark ? "text-zinc-300" : "text-slate-700")}>Project name</label>
+              <Input
+                autoFocus
+                value={newProjectName}
+                onChange={(e) => setNewProjectName(e.target.value)}
+                placeholder="e.g. cortex-db"
+                className={cn(isDark ? "border-zinc-700 bg-[#111318] text-white placeholder:text-zinc-500" : "")}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={creating} className="bg-sky-500 text-white hover:bg-sky-400">
+                {creating ? "Creating..." : "Create project"}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
+
+      <Dialog open={feedbackOpen} onOpenChange={setFeedbackOpen}>
+        <DialogContent className={cn("sm:max-w-md font-quicksand", isDark ? "border-zinc-700 bg-[#171920] text-white" : "bg-white text-slate-900")} style={{ fontWeight: 400 }}>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-xl font-bold">
+              <MessageSquarePlus className="h-5 w-5 text-sky-500" />
+              <span>Send feedback</span>
+            </DialogTitle>
+            <DialogDescription className={cn(isDark ? "text-zinc-400" : "text-slate-600")}>
+              Tell us what you think — your feedback helps improve Cortex.
+            </DialogDescription>
+          </DialogHeader>
+
+          {feedbackSuccess ? (
+            <div className="space-y-4 py-2">
+              <div className={cn("flex items-start gap-3 rounded-xl border p-4", isDark ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" : "border-emerald-200 bg-emerald-50 text-emerald-800")}>
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-500" />
+                <div className="text-sm">
+                  <p className="font-semibold">Feedback received</p>
+                  <p className={cn("mt-0.5 text-xs", isDark ? "text-emerald-200/80" : "text-emerald-700")}>
+                    Thank you for sharing your thoughts!
+                  </p>
+                </div>
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setFeedbackSuccess(false)}>
+                  Send another
+                </Button>
+                <Button type="button" onClick={() => setFeedbackOpen(false)} className="bg-sky-500 text-white hover:bg-sky-400">
+                  Done
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <form onSubmit={submitFeedback} className="space-y-4">
+              <div className="space-y-2">
+                <span className={cn("text-xs font-semibold", isDark ? "text-zinc-300" : "text-slate-700")}>Category</span>
+                <div className="flex flex-wrap gap-2">
+                  {([
+                    { id: "general", label: "General" },
+                    { id: "bug", label: "Bug report" },
+                    { id: "feature", label: "Feature request" },
+                    { id: "ux", label: "UI / UX" },
+                  ] as const).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setFeedbackCategory(item.id)}
+                      className={cn(
+                        "rounded-full border px-3 py-1 text-xs font-semibold transition-colors",
+                        feedbackCategory === item.id
+                          ? "border-sky-500 bg-sky-500 text-white"
+                          : isDark
+                            ? "border-zinc-700 bg-[#111318] text-zinc-300 hover:border-zinc-500"
+                            : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <label className={cn("text-xs font-semibold", isDark ? "text-zinc-300" : "text-slate-700")}>
+                  Your feedback
+                </label>
+                <textarea
+                  autoFocus
+                  rows={4}
+                  maxLength={4000}
+                  value={feedbackText}
+                  onChange={(e) => setFeedbackText(e.target.value)}
+                  placeholder="Share bugs, ideas, or anything that felt slow..."
+                  className={cn(
+                    "w-full resize-none rounded-xl border px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-sky-500/30",
+                    isDark
+                      ? "border-zinc-700 bg-[#111318] text-white placeholder:text-zinc-500"
+                      : "border-slate-200 bg-white text-slate-900 placeholder:text-slate-400"
+                  )}
+                />
+              </div>
+
+              {feedbackError && (
+                <p className="text-xs font-medium text-rose-400">{feedbackError}</p>
+              )}
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setFeedbackOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={feedbackSubmitting || feedbackText.trim().length < 3}
+                  className="bg-sky-500 text-white hover:bg-sky-400"
+                >
+                  {feedbackSubmitting ? "Sending..." : "Submit feedback"}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ProfileSettingsDialog
+        open={profileSettingsOpen}
+        onOpenChange={(nextOpen) => {
+          setProfileSettingsOpen(nextOpen)
+          if (!nextOpen) void loadProjects({ silent: true })
+        }}
+      />
 
       <CortexCommandSearch
         open={commandOpen}

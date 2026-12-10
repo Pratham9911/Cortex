@@ -26,6 +26,7 @@ from models import (
     TaskAssignee,
     TeamMember,
     User,
+    UserFeedback,
     UserIntegration,
 )
 from services.audit_service import AuditService
@@ -281,4 +282,52 @@ def delete_my_account(
 
     return {
         "message": "Your Cortex account has been deleted. You can sign up again with this email as a new user."
+    }
+
+
+ALLOWED_FEEDBACK_CATEGORIES = {"general", "bug", "feature", "ux"}
+
+
+class CreateFeedbackRequest(BaseModel):
+    feedback: str = Field(..., min_length=3, max_length=4000)
+    category: str = Field(default="general", max_length=40)
+
+
+@router.post("/feedback")
+def submit_feedback(
+    request: CreateFeedbackRequest,
+    user_id: int = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cleaned_feedback = request.feedback.strip()
+    if len(cleaned_feedback) < 3:
+        raise HTTPException(status_code=422, detail="Please enter at least 3 characters of feedback.")
+
+    category = (request.category or "general").strip().lower()
+    if category not in ALLOWED_FEEDBACK_CATEGORIES:
+        category = "general"
+
+    user = db.query(User).filter(User.user_id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    entry = UserFeedback(
+        user_id=user.user_id,
+        name=(user.name or "Cortex User").strip() or "Cortex User",
+        email=user.email,
+        category=category,
+        feedback=cleaned_feedback,
+    )
+    db.add(entry)
+    db.commit()
+    db.refresh(entry)
+
+    return {
+        "ok": True,
+        "feedback_id": entry.feedback_id,
+        "name": entry.name,
+        "email": entry.email,
+        "category": entry.category,
+        "feedback": entry.feedback,
+        "created_at": entry.created_at.isoformat() if entry.created_at else None,
     }

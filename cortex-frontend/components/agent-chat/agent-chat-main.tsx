@@ -30,7 +30,6 @@ type AgentChatMainProps = {
   hitlPermission?: HITLPermissionState | null
   onHITLResponse?: (decision: "yes" | "no" | "tell_agent", feedback?: string) => void
   isMessagesLoading?: boolean
-  onStop?: () => void
   projectId?: number
   selectedDocs?: ProjectDocumentItem[]
   onSelectDocs?: (docs: ProjectDocumentItem[]) => void
@@ -89,7 +88,6 @@ export function AgentChatMain({
   hitlPermission = null,
   onHITLResponse,
   isMessagesLoading = false,
-  onStop,
   projectId = 1,
   selectedDocs = [],
   onSelectDocs,
@@ -165,7 +163,6 @@ export function AgentChatMain({
       )}
       <AgentChatComposer
         onSend={(text, isAgent) => onSend(text, isAgent ?? isAgentMode)}
-        onStop={onStop}
         disabled={isPipelineRunning}
         isDark={isDark}
         isAgentMode={isAgentMode}

@@ -9,7 +9,6 @@ import {
   deleteChat,
   listChats,
   listMessages,
-  stopChatExecution,
   streamChatAsk,
   streamChatReconnect,
   streamResumeAgent,
@@ -289,7 +288,6 @@ export function AgentChatShell() {
       if (isThinking && executionChatId === chat.id) return
 
       const controller = new AbortController()
-      abortControllerRef.current = controller
 
       setIsThinking(true)
       setExecutionChatId(chat.id)
@@ -647,35 +645,6 @@ export function AgentChatShell() {
     [activeChatId, chats, user?.user_id]
   )
 
-  const abortControllerRef = useRef<AbortController | null>(null)
-
-  const handleStop = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort()
-      abortControllerRef.current = null
-    }
-
-    const stoppingChat = chats.find(
-      (c) => c.id === executionChatId || c.id === activeChatId
-    )
-    if (stoppingChat && stoppingChat.chatId > 0) {
-      const content = "⚠️ *Execution stopped by user.*"
-      const sources = {
-        mode: isAgentMode ? "agent" : "normal",
-        reasoning: [...agentActivitiesRef.current],
-      }
-      // Suppress polls for 4s so the DB POST can complete before we re-fetch
-      suppressRefreshUntilRef.current = Date.now() + 4000
-      void stopChatExecution(stoppingChat.chatId, content, sources)
-    }
-
-    setIsThinking(false)
-    setExecutionChatId(null)
-    setThinkingEvents([])
-    setAgentActivities([])
-    agentActivitiesRef.current = []
-  }, [activeChatId, chats, executionChatId, isAgentMode])
-
   const handleSend = useCallback(
     async (text?: string, forceIsAgent?: boolean) => {
       const trimmed = text?.trim() ?? ""
@@ -699,7 +668,6 @@ export function AgentChatShell() {
       const isAgent = forceIsAgent ?? isAgentMode
 
       const controller = new AbortController()
-      abortControllerRef.current = controller
 
       const userMessage = optimisticUserMessage(trimmed)
       let targetChatId = activeChat?.chatId ?? -Date.now()
@@ -1021,7 +989,6 @@ export function AgentChatShell() {
       }
 
       const controller = new AbortController()
-      abortControllerRef.current = controller
 
       const perm = hitlPermission
       const targetChat = activeChat
@@ -1247,7 +1214,6 @@ export function AgentChatShell() {
         onHITLResponse={(decision, feedback) => void handleHITLResponse(decision, feedback)}
         aiQuotaMessage={aiQuotaError || undefined}
         isMessagesLoading={Boolean(activeChatId && loadingChatId === activeChatId && (!activeChat || activeChat.messages.length === 0))}
-        onStop={handleStop}
         projectId={selectedProjectId() || 1}
         selectedDocs={selectedDocs}
         onSelectDocs={setSelectedDocs}

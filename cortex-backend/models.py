@@ -899,3 +899,20 @@ class DecisionParticipant(Base):
             name="uq_decision_participant"
         ),
     )
+
+
+class UserFeedback(Base):
+    __tablename__ = "user_feedback"
+
+    feedback_id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.user_id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    name = Column(String, nullable=False)
+    email = Column(String, nullable=False, index=True)
+    category = Column(String, nullable=False, default="general", server_default="general")
+    feedback = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

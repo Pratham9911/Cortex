@@ -103,9 +103,9 @@ type TeamItem = { team_id: number; name: string }
 function FileIcon({ fileName, size = "sm" }: { fileName?: string; size?: "sm" | "lg" }) {
   const ext = fileName?.split(".").pop()?.toLowerCase()
   const dim = size === "lg" ? "w-16 h-16" : "w-4 h-4"
-  if (ext === "pdf")  return <img src="/icons/pdf.svg"  className={cn(dim, "object-contain")} alt="PDF" />
-  if (ext === "txt")  return <img src="/icons/txt.svg"  className={cn(dim, "object-contain")} alt="TXT" />
-  if (ext === "md")   return <img src="/icons/md.png"   className={cn(dim, "object-contain")} alt="MD" />
+  if (ext === "pdf") return <img src="/icons/pdf.svg" className={cn(dim, "object-contain")} alt="PDF" />
+  if (ext === "txt") return <img src="/icons/txt.svg" className={cn(dim, "object-contain")} alt="TXT" />
+  if (ext === "md") return <img src="/icons/md.png" className={cn(dim, "object-contain")} alt="MD" />
   if (ext === "docx") return <img src="/icons/docx.png" className={cn(dim, "object-contain")} alt="DOCX" />
   if (ext === "pptx") return <img src="/icons/pptx.png" className={cn(dim, "object-contain")} alt="PPTX" />
   return (
@@ -129,80 +129,80 @@ export default function DocumentsPage() {
   const apiUrl = process.env.NEXT_PUBLIC_API_URL!
 
   // ── Core data ───────────────────────────────────────────────────────────────
-  const [folders, setFolders]               = useState<FolderItem[]>([])
-  const [allDocuments, setAllDocuments]     = useState<DocumentItem[]>([])
-  const [documents, setDocuments]           = useState<DocumentItem[]>([])
-  const [loading, setLoading]               = useState(true)
-  const [isSyncing, setIsSyncing]           = useState(false)
-  const [query, setQuery]                   = useState("")
-  const [userMap, setUserMap]               = useState<Record<number, UserInfo>>({})
-  const [avatars, setAvatars]               = useState<Record<string, string | null>>({})
+  const [folders, setFolders] = useState<FolderItem[]>([])
+  const [allDocuments, setAllDocuments] = useState<DocumentItem[]>([])
+  const [documents, setDocuments] = useState<DocumentItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [isSyncing, setIsSyncing] = useState(false)
+  const [query, setQuery] = useState("")
+  const [userMap, setUserMap] = useState<Record<number, UserInfo>>({})
+  const [avatars, setAvatars] = useState<Record<string, string | null>>({})
   const [currentUserRole, setCurrentUserRole] = useState<"admin" | "member">("member")
 
   // ── Selection & panel ───────────────────────────────────────────────────────
-  const [selectedType, setSelectedType]     = useState<"folder" | "document" | null>(null)
+  const [selectedType, setSelectedType] = useState<"folder" | "document" | null>(null)
   const [selectedFolder, setSelectedFolder] = useState<FolderItem | null>(null)
-  const [selectedDoc, setSelectedDoc]       = useState<DocumentItem | null>(null)
-  const [panelTab, setPanelTab]             = useState<"dashboard" | "versions" | "settings">("dashboard")
+  const [selectedDoc, setSelectedDoc] = useState<DocumentItem | null>(null)
+  const [panelTab, setPanelTab] = useState<"dashboard" | "versions" | "settings">("dashboard")
 
   // ── Version history states ──────────────────────────────────────────────────
-  const [docVersions, setDocVersions]                   = useState<any[]>([])
-  const [fetchingVersions, setFetchingVersions]         = useState(false)
-  const [uploadVersionOpen, setUploadVersionOpen]       = useState(false)
-  const [uploadVerFile, setUploadVerFile]               = useState<File | null>(null)
-  const [uploadVerLoading, setUploadVerLoading]         = useState(false)
-  const [uploadVerError, setUploadVerError]             = useState("")
-  const [permDeleteOpen, setPermDeleteOpen]             = useState(false)
-  const [permDeleteVersion, setPermDeleteVersion]       = useState<number | null>(null)
-  const [permDeleteLoading, setPermDeleteLoading]       = useState(false)
-  const [retryingVersionId, setRetryingVersionId]       = useState<number | null>(null)
+  const [docVersions, setDocVersions] = useState<any[]>([])
+  const [fetchingVersions, setFetchingVersions] = useState(false)
+  const [uploadVersionOpen, setUploadVersionOpen] = useState(false)
+  const [uploadVerFile, setUploadVerFile] = useState<File | null>(null)
+  const [uploadVerLoading, setUploadVerLoading] = useState(false)
+  const [uploadVerError, setUploadVerError] = useState("")
+  const [permDeleteOpen, setPermDeleteOpen] = useState(false)
+  const [permDeleteVersion, setPermDeleteVersion] = useState<number | null>(null)
+  const [permDeleteLoading, setPermDeleteLoading] = useState(false)
+  const [retryingVersionId, setRetryingVersionId] = useState<number | null>(null)
   const verFileInputRef = useRef<HTMLInputElement>(null)
 
   // ── Lock modal ──────────────────────────────────────────────────────────────
-  const [showLockInfo, setShowLockInfo]         = useState(false)
-  const [lockModalOpen, setLockModalOpen]       = useState(false)
+  const [showLockInfo, setShowLockInfo] = useState(false)
+  const [lockModalOpen, setLockModalOpen] = useState(false)
   const [lockedFolderInfo, setLockedFolderInfo] = useState<FolderItem | null>(null)
 
   // ── Folder CRUD ─────────────────────────────────────────────────────────────
   const [createFolderOpen, setCreateFolderOpen] = useState(false)
-  const [newFolderName, setNewFolderName]       = useState("")
-  const [newFolderTeams, setNewFolderTeams]     = useState<Record<number, boolean>>({})
-  const [folderError, setFolderError]           = useState("")
+  const [newFolderName, setNewFolderName] = useState("")
+  const [newFolderTeams, setNewFolderTeams] = useState<Record<number, boolean>>({})
+  const [folderError, setFolderError] = useState("")
   const [renameFolderOpen, setRenameFolderOpen] = useState(false)
-  const [folderToRename, setFolderToRename]     = useState<FolderItem | null>(null)
-  const [renameName, setRenameName]             = useState("")
+  const [folderToRename, setFolderToRename] = useState<FolderItem | null>(null)
+  const [renameName, setRenameName] = useState("")
   const [deleteFolderOpen, setDeleteFolderOpen] = useState(false)
-  const [folderToDelete, setFolderToDelete]     = useState<FolderItem | null>(null)
+  const [folderToDelete, setFolderToDelete] = useState<FolderItem | null>(null)
   const [deleteDocsInFolder, setDeleteDocsInFolder] = useState(false)
 
   // ── Document CRUD & Move ─────────────────────────────────────────────────────
-  const [deleteDocOpen, setDeleteDocOpen]   = useState(false)
-  const [docToDelete, setDocToDelete]       = useState<DocumentItem | null>(null)
+  const [deleteDocOpen, setDeleteDocOpen] = useState(false)
+  const [docToDelete, setDocToDelete] = useState<DocumentItem | null>(null)
   const [deleteDocLoading, setDeleteDocLoading] = useState(false)
 
-  const [moveModalOpen, setMoveModalOpen]                 = useState(false)
-  const [movingDoc, setMovingDoc]                         = useState<DocumentItem | null>(null)
+  const [moveModalOpen, setMoveModalOpen] = useState(false)
+  const [movingDoc, setMovingDoc] = useState<DocumentItem | null>(null)
   const [selectedTargetFolderId, setSelectedTargetFolderId] = useState<number | "root" | null>(null)
-  const [isMoving, setIsMoving]                           = useState(false)
-  const [moveError, setMoveError]                         = useState("")
-  const [dragConfirmOpen, setDragConfirmOpen]             = useState(false)
-  const [dragTargetFolder, setDragTargetFolder]           = useState<{ folder_id: number; name: string } | null>(null)
+  const [isMoving, setIsMoving] = useState(false)
+  const [moveError, setMoveError] = useState("")
+  const [dragConfirmOpen, setDragConfirmOpen] = useState(false)
+  const [dragTargetFolder, setDragTargetFolder] = useState<{ folder_id: number; name: string } | null>(null)
 
   // ── Upload modal ─────────────────────────────────────────────────────────────
-  const [uploadOpen, setUploadOpen]                     = useState(false)
-  const [uploadFile, setUploadFile]                     = useState<File | null>(null)
-  const [uploadTitle, setUploadTitle]                   = useState("")
-  const [uploadDescription, setUploadDescription]       = useState("")
-  const [uploadTags, setUploadTags]                     = useState("")
+  const [uploadOpen, setUploadOpen] = useState(false)
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [uploadTitle, setUploadTitle] = useState("")
+  const [uploadDescription, setUploadDescription] = useState("")
+  const [uploadTags, setUploadTags] = useState("")
   const [uploadDownloadAccess, setUploadDownloadAccess] = useState<"member" | "admin" | "none">("member")
-  const [uploadSearchAccess, setUploadSearchAccess]     = useState<"member" | "admin" | "none">("member")
-  const [projectTeams, setProjectTeams]                 = useState<TeamItem[]>([])
-  const [selectedTeams, setSelectedTeams]               = useState<Record<number, boolean>>({})
-  const [isDragOver, setIsDragOver]                     = useState(false)
-  const [uploadLoading, setUploadLoading]               = useState(false)
-  const [uploadError, setUploadError]                   = useState("")
-  const [uploadLimit, setUploadLimit]                   = useState<DocumentPlanLimit | null>(null)
-  const [uploadComplete, setUploadComplete]             = useState(false)
+  const [uploadSearchAccess, setUploadSearchAccess] = useState<"member" | "admin" | "none">("member")
+  const [projectTeams, setProjectTeams] = useState<TeamItem[]>([])
+  const [selectedTeams, setSelectedTeams] = useState<Record<number, boolean>>({})
+  const [isDragOver, setIsDragOver] = useState(false)
+  const [uploadLoading, setUploadLoading] = useState(false)
+  const [uploadError, setUploadError] = useState("")
+  const [uploadLimit, setUploadLimit] = useState<DocumentPlanLimit | null>(null)
+  const [uploadComplete, setUploadComplete] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   // ── Settings panel (doc) ────────────────────────────────────────────────────
@@ -211,10 +211,10 @@ export default function DocumentsPage() {
   const [settingsDescription, setSettingsDescription] = useState("")
   const [settingsTags, setSettingsTags] = useState("")
   const [settingsDownload, setSettingsDownload] = useState<"member" | "admin" | "none">("member")
-  const [settingsSearch, setSettingsSearch]     = useState<"member" | "admin" | "none">("member")
-  const [settingsTeams, setSettingsTeams]       = useState<Record<number, boolean>>({})
+  const [settingsSearch, setSettingsSearch] = useState<"member" | "admin" | "none">("member")
+  const [settingsTeams, setSettingsTeams] = useState<Record<number, boolean>>({})
   const [folderSettingsTeams, setFolderSettingsTeams] = useState<Record<number, boolean>>({})
-  const [settingsError, setSettingsError]       = useState("")
+  const [settingsError, setSettingsError] = useState("")
 
   const handleRetryVersion = async (versionId: number) => {
     if (!selectedDoc) return
@@ -225,7 +225,7 @@ export default function DocumentsPage() {
         method: "POST", headers: { Authorization: `Bearer ${token}` }
       })
       fetchDocVersions(selectedDoc.document_id, true)
-    } catch {} finally { setRetryingVersionId(null) }
+    } catch { } finally { setRetryingVersionId(null) }
   }
 
   const invalidateProjectDocsCache = useCallback(() => {
@@ -248,10 +248,10 @@ export default function DocumentsPage() {
 
     const cached = !opts?.forceRefresh
       ? readDocumentsCache<FolderItem, DocumentItem, UserInfo, TeamItem>(
-          projectId,
-          "root",
-          user?.user_id
-        )
+        projectId,
+        "root",
+        user?.user_id
+      )
       : null
 
     if (cached && !opts?.silent) {
@@ -455,14 +455,14 @@ export default function DocumentsPage() {
   const formatSize = (b: number | null | undefined) => {
     if (b === null || b === undefined) return "--"
     if (b === 0) return "0 B"
-    const k = 1024, s = ["B","KB","MB","GB"]
+    const k = 1024, s = ["B", "KB", "MB", "GB"]
     const i = Math.floor(Math.log(b) / Math.log(k))
     return parseFloat((b / Math.pow(k, i)).toFixed(1)) + " " + s[i]
   }
   const formatDate = (s?: string) => {
     if (!s) return "--"
     const d = new Date(s)
-    return `${String(d.getDate()).padStart(2,"0")}.${String(d.getMonth()+1).padStart(2,"0")}.${String(d.getFullYear()).slice(2)}`
+    return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${String(d.getFullYear()).slice(2)}`
   }
   const getUserName = (id?: number) => {
     if (!id) return "—"
@@ -472,14 +472,14 @@ export default function DocumentsPage() {
 
   // ─── Selection helpers ────────────────────────────────────────────────────
   const isSelFolder = (f: FolderItem) => selectedType === "folder" && selectedFolder?.folder_id === f.folder_id
-  const isSelDoc    = (d: DocumentItem) => selectedType === "document" && selectedDoc?.document_id === d.document_id
+  const isSelDoc = (d: DocumentItem) => selectedType === "document" && selectedDoc?.document_id === d.document_id
 
   const selectFolder = (f: FolderItem) => {
     if (isSelFolder(f)) { setSelectedType(null); setSelectedFolder(null) }
     else {
       setSelectedType("folder"); setSelectedFolder(f); setSelectedDoc(null); setPanelTab("dashboard")
       const t: Record<number, boolean> = {}
-      ;(f.allowed_team_ids || []).forEach(id => { t[id] = true })
+        ; (f.allowed_team_ids || []).forEach(id => { t[id] = true })
       setFolderSettingsTeams(t)
     }
   }
@@ -493,13 +493,13 @@ export default function DocumentsPage() {
       setSettingsDownload(d.download_access_level || "member")
       setSettingsSearch(d.search_access_level || "member")
       const t: Record<number, boolean> = {}
-      ;(d.allowed_team_ids || []).forEach(id => { t[id] = true })
+        ; (d.allowed_team_ids || []).forEach(id => { t[id] = true })
       setSettingsTeams(t)
     }
   }
 
   const filteredFolders = folders.filter(f => f.name.toLowerCase().includes(query.toLowerCase()))
-  const filteredDocs    = documents.filter(d => (d.title || d.file_name).toLowerCase().includes(query.toLowerCase()))
+  const filteredDocs = documents.filter(d => (d.title || d.file_name).toLowerCase().includes(query.toLowerCase()))
 
 
 
@@ -510,7 +510,7 @@ export default function DocumentsPage() {
     try {
       const token = localStorage.getItem("access_token")
       const projectId = localStorage.getItem("selected_project_id")
-      const selectedTeamIds = Object.entries(newFolderTeams).filter(([,v])=>v).map(([k])=>Number(k))
+      const selectedTeamIds = Object.entries(newFolderTeams).filter(([, v]) => v).map(([k]) => Number(k))
       const res = await fetch(`${apiUrl}/projects/${projectId}/folders`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -527,7 +527,7 @@ export default function DocumentsPage() {
     if (!selectedFolder) return
     try {
       const token = localStorage.getItem("access_token")
-      const selectedTeamIds = Object.entries(folderSettingsTeams).filter(([,v])=>v).map(([k])=>Number(k))
+      const selectedTeamIds = Object.entries(folderSettingsTeams).filter(([, v]) => v).map(([k]) => Number(k))
       const res = await fetch(`${apiUrl}/folders/${selectedFolder.folder_id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -538,7 +538,7 @@ export default function DocumentsPage() {
       setFolders(p => p.map(f => f.folder_id === selectedFolder.folder_id ? { ...f, allowed_team_ids: selectedTeamIds } : f))
       invalidateProjectDocsCache()
       fetchAll({ silent: true, forceRefresh: true })
-    } catch {}
+    } catch { }
   }
 
   const handleRenameFolder = async () => {
@@ -555,7 +555,7 @@ export default function DocumentsPage() {
         setSelectedFolder(p => p ? { ...p, name: renameName.trim() } : p)
       invalidateProjectDocsCache()
       fetchAll({ silent: true, forceRefresh: true })
-    } catch {}
+    } catch { }
   }
 
   const handleDeleteFolder = async () => {
@@ -569,7 +569,7 @@ export default function DocumentsPage() {
       if (selectedFolder?.folder_id === folderToDelete.folder_id) { setSelectedFolder(null); setSelectedType(null) }
       invalidateProjectDocsCache()
       fetchAll({ silent: true, forceRefresh: true })
-    } catch {}
+    } catch { }
   }
 
   // ─── Document soft-delete ─────────────────────────────────────────────────
@@ -586,7 +586,7 @@ export default function DocumentsPage() {
       if (selectedDoc?.document_id === docToDelete.document_id) { setSelectedDoc(null); setSelectedType(null) }
       invalidateProjectDocsCache()
       fetchAll({ silent: true, forceRefresh: true })
-    } catch {} finally { setDeleteDocLoading(false) }
+    } catch { } finally { setDeleteDocLoading(false) }
   }
 
   // ─── Download ─────────────────────────────────────────────────────────────
@@ -599,7 +599,7 @@ export default function DocumentsPage() {
       if (data.download_url) {
         const a = document.createElement("a"); a.href = data.download_url; a.download = data.file_name || doc.file_name; a.click()
       }
-    } catch {}
+    } catch { }
   }
 
   const canDownload = (doc: DocumentItem) => {
@@ -623,7 +623,7 @@ export default function DocumentsPage() {
       setSettingsError("Title is required.")
       return
     }
-    const selectedTeamIds = Object.entries(settingsTeams).filter(([,v])=>v).map(([k])=>k)
+    const selectedTeamIds = Object.entries(settingsTeams).filter(([, v]) => v).map(([k]) => k)
     if (selectedTeamIds.length === 0) {
       setSettingsError("Select at least one allowed team before saving.")
       return
@@ -706,7 +706,7 @@ export default function DocumentsPage() {
         fetchDocVersions(selectedDoc.document_id)
         fetchAll({ silent: true, forceRefresh: true })
       }
-    } catch {} finally {
+    } catch { } finally {
       setPermDeleteLoading(false)
     }
   }
@@ -722,7 +722,7 @@ export default function DocumentsPage() {
   const handleFileSelect = (f: File) => {
     if (f.size > 5 * 1024 * 1024) { setUploadError("File exceeds 5MB limit."); return }
     const ext = f.name.split(".").pop()?.toLowerCase()
-    if (!["pdf","txt","md","docx","pptx"].includes(ext||"")) { setUploadError("Only PDF, TXT, MD, DOCX, PPTX files are supported."); return }
+    if (!["pdf", "txt", "md", "docx", "pptx"].includes(ext || "")) { setUploadError("Only PDF, TXT, MD, DOCX, PPTX files are supported."); return }
     setUploadError("")
     setUploadFile(f)
     if (!uploadTitle) setUploadTitle(f.name.replace(/\.[^.]+$/, ""))
@@ -735,7 +735,7 @@ export default function DocumentsPage() {
 
   const handleUploadSubmit = async () => {
     if (!uploadFile || !uploadTitle.trim()) return
-    const chosenTeams = Object.entries(selectedTeams).filter(([,v])=>v).map(([k])=>k)
+    const chosenTeams = Object.entries(selectedTeams).filter(([, v]) => v).map(([k]) => k)
     if (chosenTeams.length === 0) { setUploadError("Select at least one team."); return }
     wakeIngestionWorker() // fire-and-forget: wake Render worker from cold start
     setUploadLoading(true); setUploadError("")
@@ -769,30 +769,30 @@ export default function DocumentsPage() {
   }
 
   // ─── Row / column styles ──────────────────────────────────────────────────
-  const rowBase     = "flex items-center h-10 text-sm border-b cursor-pointer select-none transition-colors"
-  const rowIdle     = isDark ? "border-zinc-800 hover:bg-zinc-800/60" : "border-slate-100 hover:bg-slate-50"
+  const rowBase = "flex items-center h-10 text-sm border-b cursor-pointer select-none transition-colors"
+  const rowIdle = isDark ? "border-zinc-800 hover:bg-zinc-800/60" : "border-slate-100 hover:bg-slate-50"
   const rowSelected = isDark ? "bg-zinc-800 border-zinc-700" : "bg-slate-100 border-slate-200"
-  const colDate  = "w-20 text-center text-xs tabular-nums"
-  const colSize  = "w-20 text-center text-xs tabular-nums"
-  const colUser  = "w-10 flex justify-center"
-  const colMenu  = "w-10 flex justify-center"
+  const colDate = "w-20 text-center text-xs tabular-nums"
+  const colSize = "w-20 text-center text-xs tabular-nums"
+  const colUser = "w-10 flex justify-center"
+  const colMenu = "w-10 flex justify-center"
   const colCheck = "w-9 flex justify-center"
 
   // ─── Mini avatar ──────────────────────────────────────────────────────────
   const UserAvatarSmall = ({ userId }: { userId?: number }) => {
     if (!userId) return null
-    const url  = avatars[String(userId)]
+    const url = avatars[String(userId)]
     const name = getUserName(userId)
-    const init = name.split(" ").filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase() || "?"
+    const init = name.split(" ").filter(Boolean).slice(0, 2).map(w => w[0]).join("").toUpperCase() || "?"
     return (
       <div className="w-7 h-7 rounded-full overflow-hidden flex items-center justify-center shrink-0 bg-zinc-300 dark:bg-zinc-700 text-[10px] font-bold text-zinc-700 dark:text-zinc-200">
-        {url ? <img src={url} alt={name} className="w-full h-full object-cover" onError={e=>{e.currentTarget.style.display="none"}} /> : init}
+        {url ? <img src={url} alt={name} className="w-full h-full object-cover" onError={e => { e.currentTarget.style.display = "none" }} /> : init}
       </div>
     )
   }
 
   // ─── Access select component ──────────────────────────────────────────────
-  const AccessSelect = ({ value, onChange, label }: { value: string; onChange: (v: any)=>void; label: string }) => (
+  const AccessSelect = ({ value, onChange, label }: { value: string; onChange: (v: any) => void; label: string }) => (
     <div className="flex items-center justify-between">
       <span className={cn("text-xs font-medium", isDark ? "text-zinc-300" : "text-slate-700")}>{label}</span>
       <div className="relative">
@@ -814,7 +814,7 @@ export default function DocumentsPage() {
   )
 
   // ─── Panel item ───────────────────────────────────────────────────────────
-  const panelItem     = selectedType === "folder" ? selectedFolder : selectedDoc
+  const panelItem = selectedType === "folder" ? selectedFolder : selectedDoc
   const panelIsFolder = selectedType === "folder"
 
   // ─────────────────────────────────────────────────────────────────────────
@@ -840,7 +840,7 @@ export default function DocumentsPage() {
           <div className="flex items-center gap-2 px-4 pb-2">
             <div className="relative flex-1">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-zinc-400" />
-              <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search documents…"
+              <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search documents…"
                 className={cn("w-full h-8 pl-8 pr-3 text-sm rounded-md border outline-none",
                   isDark ? "bg-zinc-900 border-zinc-700 text-zinc-200 placeholder:text-zinc-500" : "bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400"
                 )}
@@ -848,7 +848,7 @@ export default function DocumentsPage() {
             </div>
             {currentUserRole === "admin" && (
               <>
-                <button onClick={()=>{setCreateFolderOpen(true);setFolderError("");setNewFolderName("");setNewFolderTeams({})}}
+                <button onClick={() => { setCreateFolderOpen(true); setFolderError(""); setNewFolderName(""); setNewFolderTeams({}) }}
                   className="flex items-center gap-1 h-8 px-3 rounded-md text-sm font-semibold whitespace-nowrap bg-violet-600 hover:bg-violet-700 text-white transition-colors">
                   <Plus className="w-3.5 h-3.5" /> Folder
                 </button>
@@ -876,131 +876,131 @@ export default function DocumentsPage() {
           {loading ? (
             <DocumentsListSkeleton isDark={isDark} />
           ) : (
-          <>
-          {/* ── Folders ── */}
-          {filteredFolders.map(folder => (
-            <div key={`f-${folder.folder_id}`}
-              className={cn(rowBase, isSelFolder(folder) ? rowSelected : rowIdle, folder.is_locked_for_user && "opacity-80")}
-              onClick={() => selectFolder(folder)}
-              onDoubleClick={() => {
-                if (folder.is_locked_for_user) {
-                  setLockedFolderInfo(folder); setLockModalOpen(true); return
-                }
-                router.push(`/documents/${folder.folder_id}`)
-              }}
-              onDragOver={(e) => {
-                e.preventDefault()
-                e.dataTransfer.dropEffect = "move"
-              }}
-              onDrop={(e) => {
-                e.preventDefault()
-                try {
-                  const data = JSON.parse(e.dataTransfer.getData("application/json"))
-                  if (data && data.documentId) {
-                    if (data.currentFolderId === folder.folder_id) return
-                    const targetDoc = allDocuments.find(d => d.document_id === data.documentId) || ({ document_id: data.documentId, title: data.title, folder_id: data.currentFolderId } as DocumentItem)
-                    setMovingDoc(targetDoc)
-                    setDragTargetFolder({ folder_id: folder.folder_id, name: folder.name })
-                    setDragConfirmOpen(true)
-                  }
-                } catch (err) {}
-              }}
-            >
-              <div className="flex-1 flex items-center gap-2 min-w-0 pl-4">
-                {folder.is_locked_for_user ? (
-                  <button onClick={e=>{e.stopPropagation();setLockedFolderInfo(folder);setLockModalOpen(true)}}
-                    className="flex items-center justify-center shrink-0 hover:scale-110 active:scale-95 transition-transform">
-                    <Lock className="h-3.5 w-3.5 text-red-500" />
-                  </button>
-                ) : (
-                  <FolderIcon className="w-4 h-4 text-amber-400 shrink-0" fill="currentColor" strokeWidth={0} />
-                )}
-                <span className={cn("truncate text-sm font-medium", isDark ? "text-zinc-200" : "text-slate-800")}>{folder.name}</span>
-              </div>
-              <div className={cn(colDate, isDark ? "text-zinc-500" : "text-slate-400")}>{formatDate(folder.last_modified || folder.created_at)}</div>
-              <div className={cn(colSize, isDark ? "text-zinc-500" : "text-slate-400")}>{formatSize(folderSizeMap[folder.folder_id] ?? 0)}</div>
-              <div className={colUser}><UserAvatarSmall userId={folder.modified_by || folder.created_by} /></div>
-              <div className={colMenu} onClick={e=>e.stopPropagation()}>
-                {currentUserRole === "admin" && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button className={cn("w-7 h-7 flex items-center justify-center rounded hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors", isDark ? "text-zinc-400" : "text-slate-400")}>
-                        <MoreVertical className="w-3.5 h-3.5" />
+            <>
+              {/* ── Folders ── */}
+              {filteredFolders.map(folder => (
+                <div key={`f-${folder.folder_id}`}
+                  className={cn(rowBase, isSelFolder(folder) ? rowSelected : rowIdle, folder.is_locked_for_user && "opacity-80")}
+                  onClick={() => selectFolder(folder)}
+                  onDoubleClick={() => {
+                    if (folder.is_locked_for_user) {
+                      setLockedFolderInfo(folder); setLockModalOpen(true); return
+                    }
+                    router.push(`/documents/${folder.folder_id}`)
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault()
+                    e.dataTransfer.dropEffect = "move"
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault()
+                    try {
+                      const data = JSON.parse(e.dataTransfer.getData("application/json"))
+                      if (data && data.documentId) {
+                        if (data.currentFolderId === folder.folder_id) return
+                        const targetDoc = allDocuments.find(d => d.document_id === data.documentId) || ({ document_id: data.documentId, title: data.title, folder_id: data.currentFolderId } as DocumentItem)
+                        setMovingDoc(targetDoc)
+                        setDragTargetFolder({ folder_id: folder.folder_id, name: folder.name })
+                        setDragConfirmOpen(true)
+                      }
+                    } catch (err) { }
+                  }}
+                >
+                  <div className="flex-1 flex items-center gap-2 min-w-0 pl-4">
+                    {folder.is_locked_for_user ? (
+                      <button onClick={e => { e.stopPropagation(); setLockedFolderInfo(folder); setLockModalOpen(true) }}
+                        className="flex items-center justify-center shrink-0 hover:scale-110 active:scale-95 transition-transform">
+                        <Lock className="h-3.5 w-3.5 text-red-500" />
                       </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className={cn("w-40 text-sm", isDark ? "bg-[#1a1c23] border-zinc-800 text-zinc-200" : "")}>
-                      <DropdownMenuItem className="text-xs" onClick={()=>{setFolderToRename(folder);setRenameName(folder.name);setRenameFolderOpen(true)}}>
-                        <Edit2 className="w-3.5 h-3.5 mr-2" /> Rename
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="text-xs text-red-500" onClick={()=>{setFolderToDelete(folder);setDeleteFolderOpen(true);setDeleteDocsInFolder(false)}}>
-                        <Trash2 className="w-3.5 h-3.5 mr-2" /> Delete
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </div>
-            </div>
-          ))}
+                    ) : (
+                      <FolderIcon className="w-4 h-4 text-amber-400 shrink-0" fill="currentColor" strokeWidth={0} />
+                    )}
+                    <span className={cn("truncate text-sm font-medium", isDark ? "text-zinc-200" : "text-slate-800")}>{folder.name}</span>
+                  </div>
+                  <div className={cn(colDate, isDark ? "text-zinc-500" : "text-slate-400")}>{formatDate(folder.last_modified || folder.created_at)}</div>
+                  <div className={cn(colSize, isDark ? "text-zinc-500" : "text-slate-400")}>{formatSize(folderSizeMap[folder.folder_id] ?? 0)}</div>
+                  <div className={colUser}><UserAvatarSmall userId={folder.modified_by || folder.created_by} /></div>
+                  <div className={colMenu} onClick={e => e.stopPropagation()}>
+                    {currentUserRole === "admin" && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button className={cn("w-7 h-7 flex items-center justify-center rounded hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors", isDark ? "text-zinc-400" : "text-slate-400")}>
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className={cn("w-40 text-sm", isDark ? "bg-[#1a1c23] border-zinc-800 text-zinc-200" : "")}>
+                          <DropdownMenuItem className="text-xs" onClick={() => { setFolderToRename(folder); setRenameName(folder.name); setRenameFolderOpen(true) }}>
+                            <Edit2 className="w-3.5 h-3.5 mr-2" /> Rename
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className="text-xs text-red-500" onClick={() => { setFolderToDelete(folder); setDeleteFolderOpen(true); setDeleteDocsInFolder(false) }}>
+                            <Trash2 className="w-3.5 h-3.5 mr-2" /> Delete
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
+                </div>
+              ))}
 
-          {/* ── Documents ── */}
-          {filteredDocs.map(doc => (
-            <div key={`d-${doc.document_id}`}
-              className={cn(rowBase, isSelDoc(doc) ? rowSelected : rowIdle, canMoveDoc(doc) && "cursor-grab active:cursor-grabbing")}
-              onClick={() => selectDoc(doc)}
-              draggable={canMoveDoc(doc)}
-              onDragStart={(e) => {
-                e.dataTransfer.setData("application/json", JSON.stringify({ documentId: doc.document_id, title: doc.title, currentFolderId: doc.folder_id }))
-              }}
-            >
-              <div className="flex-1 flex items-center gap-2 min-w-0 pl-4">
-                {!canViewDocContent(doc) && (
-                  <Lock className="h-3.5 w-3.5 text-red-500 shrink-0" />
-                )}
-                <FileIcon fileName={doc.file_name} />
-                <span className={cn("truncate text-sm", isDark ? "text-zinc-200" : "text-slate-800")}>{doc.title}</span>
-              </div>
-              <div className={cn(colDate, isDark ? "text-zinc-500" : "text-slate-400")}>{formatDate(doc.last_modified || doc.created_at)}</div>
-              <div className={cn(colSize, isDark ? "text-zinc-500" : "text-slate-400")}>{formatSize(doc.file_size)}</div>
-              <div className={colUser}><UserAvatarSmall userId={doc.modified_by || doc.owner_id} /></div>
-              <div className={colMenu} onClick={e=>e.stopPropagation()}>
-                {canViewDocContent(doc) && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <button className={cn("w-7 h-7 flex items-center justify-center rounded hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors", isDark ? "text-zinc-400" : "text-slate-400")}>
-                        <MoreVertical className="w-3.5 h-3.5" />
-                      </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className={cn("w-40 text-sm", isDark ? "bg-[#1a1c23] border-zinc-800 text-zinc-200" : "")}>
-                      {canDownload(doc) && (
-                        <DropdownMenuItem className="text-xs" onClick={()=>handleDownload(doc)}>
-                          <Download className="w-3.5 h-3.5 mr-2" /> Download
-                        </DropdownMenuItem>
-                      )}
-                      {canMoveDoc(doc) && (
-                        <DropdownMenuItem className="text-xs" onClick={() => { setMovingDoc(doc); setSelectedTargetFolderId(doc.folder_id ?? "root"); setMoveModalOpen(true) }}>
-                          <FolderInput className="w-3.5 h-3.5 mr-2" /> Move...
-                        </DropdownMenuItem>
-                      )}
-                      {currentUserRole === "admin" && (
-                        <DropdownMenuItem className="text-xs text-red-500" onClick={()=>{setDocToDelete(doc);setDeleteDocOpen(true)}}>
-                          <Trash2 className="w-3.5 h-3.5 mr-2" /> Delete
-                        </DropdownMenuItem>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
-              </div>
-            </div>
-          ))}
+              {/* ── Documents ── */}
+              {filteredDocs.map(doc => (
+                <div key={`d-${doc.document_id}`}
+                  className={cn(rowBase, isSelDoc(doc) ? rowSelected : rowIdle, canMoveDoc(doc) && "cursor-grab active:cursor-grabbing")}
+                  onClick={() => selectDoc(doc)}
+                  draggable={canMoveDoc(doc)}
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData("application/json", JSON.stringify({ documentId: doc.document_id, title: doc.title, currentFolderId: doc.folder_id }))
+                  }}
+                >
+                  <div className="flex-1 flex items-center gap-2 min-w-0 pl-4">
+                    {!canViewDocContent(doc) && (
+                      <Lock className="h-3.5 w-3.5 text-red-500 shrink-0" />
+                    )}
+                    <FileIcon fileName={doc.file_name} />
+                    <span className={cn("truncate text-sm", isDark ? "text-zinc-200" : "text-slate-800")}>{doc.title}</span>
+                  </div>
+                  <div className={cn(colDate, isDark ? "text-zinc-500" : "text-slate-400")}>{formatDate(doc.last_modified || doc.created_at)}</div>
+                  <div className={cn(colSize, isDark ? "text-zinc-500" : "text-slate-400")}>{formatSize(doc.file_size)}</div>
+                  <div className={colUser}><UserAvatarSmall userId={doc.modified_by || doc.owner_id} /></div>
+                  <div className={colMenu} onClick={e => e.stopPropagation()}>
+                    {canViewDocContent(doc) && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button className={cn("w-7 h-7 flex items-center justify-center rounded hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors", isDark ? "text-zinc-400" : "text-slate-400")}>
+                            <MoreVertical className="w-3.5 h-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className={cn("w-40 text-sm", isDark ? "bg-[#1a1c23] border-zinc-800 text-zinc-200" : "")}>
+                          {canDownload(doc) && (
+                            <DropdownMenuItem className="text-xs" onClick={() => handleDownload(doc)}>
+                              <Download className="w-3.5 h-3.5 mr-2" /> Download
+                            </DropdownMenuItem>
+                          )}
+                          {canMoveDoc(doc) && (
+                            <DropdownMenuItem className="text-xs" onClick={() => { setMovingDoc(doc); setSelectedTargetFolderId(doc.folder_id ?? "root"); setMoveModalOpen(true) }}>
+                              <FolderInput className="w-3.5 h-3.5 mr-2" /> Move...
+                            </DropdownMenuItem>
+                          )}
+                          {currentUserRole === "admin" && (
+                            <DropdownMenuItem className="text-xs text-red-500" onClick={() => { setDocToDelete(doc); setDeleteDocOpen(true) }}>
+                              <Trash2 className="w-3.5 h-3.5 mr-2" /> Delete
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                  </div>
+                </div>
+              ))}
 
-          {/* Empty */}
-          {!loading && filteredFolders.length === 0 && filteredDocs.length === 0 && (
-            <div className="flex flex-col items-center justify-center py-20 text-sm text-zinc-400">
-              <FolderIcon className="w-10 h-10 mb-3 opacity-20" strokeWidth={1} />
-              No files or folders yet.
-            </div>
-          )}
-          </>
+              {/* Empty */}
+              {!loading && filteredFolders.length === 0 && filteredDocs.length === 0 && (
+                <div className="flex flex-col items-center justify-center py-20 text-sm text-zinc-400">
+                  <FolderIcon className="w-10 h-10 mb-3 opacity-20" strokeWidth={1} />
+                  No files or folders yet.
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1023,15 +1023,15 @@ export default function DocumentsPage() {
                     ? currentUserRole !== "admin"
                     : (currentUserRole !== "admin" || !canViewDocContent(panelItem as DocumentItem))
                 )) ? null :
-                (tab === "versions" && (panelIsFolder || !canViewDocContent(panelItem as DocumentItem))) ? null :
-                <button key={tab} onClick={()=>setPanelTab(tab)}
-                  className={cn("flex-1 py-2.5 text-xs font-semibold capitalize tracking-wide transition-colors",
-                    panelTab === tab
-                      ? isDark ? "border-b-2 border-violet-500 text-violet-400" : "border-b-2 border-violet-600 text-violet-600"
-                      : isDark ? "text-zinc-500 hover:text-zinc-300" : "text-slate-400 hover:text-slate-600"
-                  )}>
-                  {tab}
-                </button>
+                  (tab === "versions" && (panelIsFolder || !canViewDocContent(panelItem as DocumentItem))) ? null :
+                    <button key={tab} onClick={() => setPanelTab(tab)}
+                      className={cn("flex-1 py-2.5 text-xs font-semibold capitalize tracking-wide transition-colors",
+                        panelTab === tab
+                          ? isDark ? "border-b-2 border-violet-500 text-violet-400" : "border-b-2 border-violet-600 text-violet-600"
+                          : isDark ? "text-zinc-500 hover:text-zinc-300" : "text-slate-400 hover:text-slate-600"
+                      )}>
+                      {tab}
+                    </button>
               ))}
             </div>
 
@@ -1043,8 +1043,8 @@ export default function DocumentsPage() {
                   {panelIsFolder
                     ? <FolderIcon className="w-16 h-16 text-amber-400 drop-shadow" fill="currentColor" strokeWidth={0.3} />
                     : <div className={cn("w-20 h-20 rounded-2xl flex items-center justify-center shadow-inner", isDark ? "bg-zinc-800/80" : "bg-slate-100")}>
-                        <FileIcon fileName={(panelItem as DocumentItem).file_name} size="lg" />
-                      </div>
+                      <FileIcon fileName={(panelItem as DocumentItem).file_name} size="lg" />
+                    </div>
                   }
                   <p className={cn("mt-3 text-sm font-bold text-center break-all leading-tight", isDark ? "text-white" : "text-slate-900")}>
                     {panelIsFolder ? (panelItem as FolderItem).name : (panelItem as DocumentItem).title}
@@ -1067,80 +1067,80 @@ export default function DocumentsPage() {
 
                 {/* File details */}
                 {(panelIsFolder || canViewDocContent(panelItem as DocumentItem)) && (
-                <div className="px-4 pt-4 pb-3">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 mb-3">Details</p>
-                  <div className="space-y-2.5 text-xs">
-                    {!panelIsFolder && (
-                      <>
-                        <div className="flex justify-between gap-3">
-                          <span className="text-zinc-500 font-medium">Description</span>
-                          <span className={cn("truncate ml-4 text-right", isDark ? "text-zinc-300" : "text-slate-700")}>
-                            {(panelItem as DocumentItem).description?.trim() || "—"}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="flex items-center gap-1.5 text-zinc-500 font-medium"><Eye className="w-3.5 h-3.5" /> Views</span>
-                          <span className={isDark ? "text-zinc-300" : "text-slate-700"}>—</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="flex items-center gap-1.5 text-zinc-500 font-medium">
-                            <FileIcon fileName={(panelItem as DocumentItem).file_name} />
-                            Type
-                          </span>
-                          <span className={isDark ? "text-zinc-300" : "text-slate-700"}>
-                            .{(panelItem as DocumentItem).file_name?.split(".").pop()?.toLowerCase() || "—"}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-zinc-500 font-medium">File Size</span>
-                          <span className={isDark ? "text-zinc-300" : "text-slate-700"}>{formatSize((panelItem as DocumentItem).file_size)}</span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-zinc-500 font-medium">Storage Used</span>
-                          <span className={isDark ? "text-zinc-300" : "text-slate-700"}>{formatSize((panelItem as DocumentItem).file_size)}</span>
-                        </div>
-                      </>
-                    )}
-                    <div className="flex justify-between">
-                      <span className="text-zinc-500 font-medium">Location</span>
-                      <span className={cn("truncate ml-4 text-right", isDark ? "text-zinc-300" : "text-slate-700")}>
-                        {!panelIsFolder && (panelItem as DocumentItem).folder_name
-                          ? <span className="text-violet-500">{(panelItem as DocumentItem).folder_name}</span>
-                          : "Root"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-zinc-500 font-medium">Owner</span>
-                      <span className={cn("truncate ml-4 text-right", isDark ? "text-zinc-300" : "text-slate-700")}>
-                        {getUserName(panelIsFolder ? (panelItem as FolderItem).created_by : (panelItem as DocumentItem).owner_id)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-zinc-500 font-medium">Modified</span>
-                      <span className={isDark ? "text-zinc-300" : "text-slate-700"}>{formatDate(panelItem.last_modified || panelItem.created_at)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-zinc-500 font-medium">Created</span>
-                      <span className={isDark ? "text-zinc-300" : "text-slate-700"}>{formatDate(panelItem.created_at)}</span>
-                    </div>
-                    {!panelIsFolder && (
+                  <div className="px-4 pt-4 pb-3">
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-zinc-400 mb-3">Details</p>
+                    <div className="space-y-2.5 text-xs">
+                      {!panelIsFolder && (
+                        <>
+                          <div className="flex justify-between gap-3">
+                            <span className="text-zinc-500 font-medium">Description</span>
+                            <span className={cn("truncate ml-4 text-right", isDark ? "text-zinc-300" : "text-slate-700")}>
+                              {(panelItem as DocumentItem).description?.trim() || "—"}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="flex items-center gap-1.5 text-zinc-500 font-medium"><Eye className="w-3.5 h-3.5" /> Views</span>
+                            <span className={isDark ? "text-zinc-300" : "text-slate-700"}>—</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="flex items-center gap-1.5 text-zinc-500 font-medium">
+                              <FileIcon fileName={(panelItem as DocumentItem).file_name} />
+                              Type
+                            </span>
+                            <span className={isDark ? "text-zinc-300" : "text-slate-700"}>
+                              .{(panelItem as DocumentItem).file_name?.split(".").pop()?.toLowerCase() || "—"}
+                            </span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-zinc-500 font-medium">File Size</span>
+                            <span className={isDark ? "text-zinc-300" : "text-slate-700"}>{formatSize((panelItem as DocumentItem).file_size)}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-zinc-500 font-medium">Storage Used</span>
+                            <span className={isDark ? "text-zinc-300" : "text-slate-700"}>{formatSize((panelItem as DocumentItem).file_size)}</span>
+                          </div>
+                        </>
+                      )}
                       <div className="flex justify-between">
-                        <span className="text-zinc-500 font-medium">Category</span>
-                        <span className={isDark ? "text-zinc-300" : "text-slate-700"}>
-                          {((panelItem as DocumentItem).tags || []).length > 0
-                            ? (panelItem as DocumentItem).tags!.join(", ")
-                            : "—"}
+                        <span className="text-zinc-500 font-medium">Location</span>
+                        <span className={cn("truncate ml-4 text-right", isDark ? "text-zinc-300" : "text-slate-700")}>
+                          {!panelIsFolder && (panelItem as DocumentItem).folder_name
+                            ? <span className="text-violet-500">{(panelItem as DocumentItem).folder_name}</span>
+                            : "Root"}
                         </span>
                       </div>
-                    )}
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500 font-medium">Owner</span>
+                        <span className={cn("truncate ml-4 text-right", isDark ? "text-zinc-300" : "text-slate-700")}>
+                          {getUserName(panelIsFolder ? (panelItem as FolderItem).created_by : (panelItem as DocumentItem).owner_id)}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500 font-medium">Modified</span>
+                        <span className={isDark ? "text-zinc-300" : "text-slate-700"}>{formatDate(panelItem.last_modified || panelItem.created_at)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-zinc-500 font-medium">Created</span>
+                        <span className={isDark ? "text-zinc-300" : "text-slate-700"}>{formatDate(panelItem.created_at)}</span>
+                      </div>
+                      {!panelIsFolder && (
+                        <div className="flex justify-between">
+                          <span className="text-zinc-500 font-medium">Category</span>
+                          <span className={isDark ? "text-zinc-300" : "text-slate-700"}>
+                            {((panelItem as DocumentItem).tags || []).length > 0
+                              ? (panelItem as DocumentItem).tags!.join(", ")
+                              : "—"}
+                          </span>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
                 )}
 
                 {/* Download button (if permitted) */}
                 {!panelIsFolder && canViewDocContent(panelItem as DocumentItem) && canDownload(panelItem as DocumentItem) && (
                   <div className="px-4 pb-4">
-                    <button onClick={()=>handleDownload(panelItem as DocumentItem)}
+                    <button onClick={() => handleDownload(panelItem as DocumentItem)}
                       className="w-full h-8 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 bg-violet-600 hover:bg-violet-700 text-white transition-colors shadow-sm active:scale-95">
                       <Download className="w-3.5 h-3.5" /> Download
                     </button>
@@ -1237,9 +1237,9 @@ export default function DocumentsPage() {
                             )}
                           </div>
                         </div>
-                        
+
                         <p className="text-[10px] font-medium text-zinc-500 truncate" title={v.file_name}>{v.file_name}</p>
-                        
+
                         <div className="flex flex-col gap-0.5 text-[10px] text-zinc-400 mt-1">
                           <span>Uploaded by {v.uploaded_by_name}</span>
                           <span>{formatDate(v.uploaded_at)}</span>
@@ -1272,7 +1272,7 @@ export default function DocumentsPage() {
                                         fetchDocVersions(selectedDoc.document_id, true)
                                         fetchAll({ silent: true, forceRefresh: true })
                                       }
-                                    } catch {}
+                                    } catch { }
                                   }}
                                   className="h-6 px-2.5 rounded bg-violet-600 hover:bg-violet-700 text-white font-semibold text-[10px] transition-colors shadow-sm active:scale-95"
                                 >
@@ -1291,7 +1291,7 @@ export default function DocumentsPage() {
                                         fetchDocVersions(selectedDoc.document_id, true)
                                         fetchAll({ silent: true, forceRefresh: true })
                                       }
-                                    } catch {}
+                                    } catch { }
                                   }}
                                   className="h-6 px-2.5 rounded bg-red-600/10 hover:bg-red-600/20 text-red-500 font-semibold text-[10px] transition-colors"
                                 >
@@ -1314,7 +1314,7 @@ export default function DocumentsPage() {
                                         fetchDocVersions(selectedDoc.document_id, true)
                                         fetchAll({ silent: true, forceRefresh: true })
                                       }
-                                    } catch {}
+                                    } catch { }
                                   }}
                                   className="h-6 px-2.5 rounded bg-green-600/10 hover:bg-green-600/20 text-green-500 font-semibold text-[10px] transition-colors"
                                 >
@@ -1350,8 +1350,8 @@ export default function DocumentsPage() {
                     <div className="flex items-center gap-1.5">
                       <Lock className="w-3.5 h-3.5 text-zinc-400" />
                       <span className={cn("text-xs font-medium", isDark ? "text-zinc-300" : "text-slate-700")}>Allowed Teams</span>
-                      <div onMouseEnter={()=>setShowLockInfo(true)} onMouseLeave={()=>setShowLockInfo(false)}
-                        onClick={()=>setShowLockInfo(!showLockInfo)}
+                      <div onMouseEnter={() => setShowLockInfo(true)} onMouseLeave={() => setShowLockInfo(false)}
+                        onClick={() => setShowLockInfo(!showLockInfo)}
                         className="cursor-pointer text-zinc-500 hover:text-zinc-300 transition-colors relative">
                         <Info className="w-3.5 h-3.5" />
                         {showLockInfo && (
@@ -1371,7 +1371,7 @@ export default function DocumentsPage() {
                         ? <p className="p-2 text-xs text-zinc-400">No teams in this project</p>
                         : projectTeams.map(t => (
                           <div key={t.team_id}
-                            onClick={() => setFolderSettingsTeams(p=>({...p,[t.team_id]:!p[t.team_id]}))}
+                            onClick={() => setFolderSettingsTeams(p => ({ ...p, [t.team_id]: !p[t.team_id] }))}
                             className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-zinc-800/40 select-none">
                             <div className="shrink-0">
                               {folderSettingsTeams[t.team_id]
@@ -1433,7 +1433,7 @@ export default function DocumentsPage() {
                           ? <p className="p-2 text-xs text-zinc-400">No teams in this project</p>
                           : projectTeams.map(t => (
                             <div key={t.team_id}
-                              onClick={() => setSettingsTeams(p=>({...p,[t.team_id]:!p[t.team_id]}))}
+                              onClick={() => setSettingsTeams(p => ({ ...p, [t.team_id]: !p[t.team_id] }))}
                               className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-zinc-800/40 select-none">
                               <div className="shrink-0">
                                 {settingsTeams[t.team_id]
@@ -1476,8 +1476,8 @@ export default function DocumentsPage() {
       <Dialog open={createFolderOpen} onOpenChange={setCreateFolderOpen}>
         <DialogContent className={cn("sm:max-w-sm", isDark ? "bg-[#181b24] border-zinc-800 text-white" : "")}>
           <DialogHeader><DialogTitle className="text-sm">New folder</DialogTitle></DialogHeader>
-          <input value={newFolderName} onChange={e=>setNewFolderName(e.target.value)}
-            onKeyDown={e=>e.key==="Enter"&&handleCreateFolder()} placeholder="Folder name"
+          <input value={newFolderName} onChange={e => setNewFolderName(e.target.value)}
+            onKeyDown={e => e.key === "Enter" && handleCreateFolder()} placeholder="Folder name"
             className={cn("w-full h-9 px-3 text-sm rounded-md border outline-none mt-1",
               isDark ? "bg-zinc-900 border-zinc-700 text-zinc-100 placeholder:text-zinc-500" : "border-slate-300")} />
           <div>
@@ -1488,7 +1488,7 @@ export default function DocumentsPage() {
                 ? <p className="p-2 text-xs text-zinc-400">No teams in this project</p>
                 : projectTeams.map(t => (
                   <div key={t.team_id}
-                    onClick={() => setNewFolderTeams(p=>({...p,[t.team_id]:!p[t.team_id]}))}
+                    onClick={() => setNewFolderTeams(p => ({ ...p, [t.team_id]: !p[t.team_id] }))}
                     className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-zinc-800/40 select-none">
                     <div className="shrink-0">
                       {newFolderTeams[t.team_id]
@@ -1504,7 +1504,7 @@ export default function DocumentsPage() {
           </div>
           {folderError && <p className="text-xs text-red-400 mt-1">{folderError}</p>}
           <DialogFooter className="mt-2">
-            <button onClick={()=>setCreateFolderOpen(false)} className="h-8 px-4 rounded-md text-sm border border-zinc-300 dark:border-zinc-700">Cancel</button>
+            <button onClick={() => setCreateFolderOpen(false)} className="h-8 px-4 rounded-md text-sm border border-zinc-300 dark:border-zinc-700">Cancel</button>
             <button onClick={handleCreateFolder} className="h-8 px-4 rounded-md text-sm bg-violet-600 hover:bg-violet-700 text-white font-semibold">Create</button>
           </DialogFooter>
         </DialogContent>
@@ -1514,12 +1514,12 @@ export default function DocumentsPage() {
       <Dialog open={renameFolderOpen} onOpenChange={setRenameFolderOpen}>
         <DialogContent className={cn("sm:max-w-sm", isDark ? "bg-[#181b24] border-zinc-800 text-white" : "")}>
           <DialogHeader><DialogTitle className="text-sm">Rename folder</DialogTitle></DialogHeader>
-          <input value={renameName} onChange={e=>setRenameName(e.target.value)}
-            onKeyDown={e=>e.key==="Enter"&&handleRenameFolder()} placeholder="New name"
+          <input value={renameName} onChange={e => setRenameName(e.target.value)}
+            onKeyDown={e => e.key === "Enter" && handleRenameFolder()} placeholder="New name"
             className={cn("w-full h-9 px-3 text-sm rounded-md border outline-none mt-1",
               isDark ? "bg-zinc-900 border-zinc-700 text-zinc-100 placeholder:text-zinc-500" : "border-slate-300")} />
           <DialogFooter className="mt-2">
-            <button onClick={()=>setRenameFolderOpen(false)} className="h-8 px-4 rounded-md text-sm border border-zinc-300 dark:border-zinc-700">Cancel</button>
+            <button onClick={() => setRenameFolderOpen(false)} className="h-8 px-4 rounded-md text-sm border border-zinc-300 dark:border-zinc-700">Cancel</button>
             <button onClick={handleRenameFolder} className="h-8 px-4 rounded-md text-sm bg-violet-600 hover:bg-violet-700 text-white font-semibold">Save</button>
           </DialogFooter>
         </DialogContent>
@@ -1533,11 +1533,11 @@ export default function DocumentsPage() {
             <DialogDescription className="text-xs text-zinc-400 mt-1">Delete <strong>"{folderToDelete?.name}"</strong>?</DialogDescription>
           </DialogHeader>
           <label className="flex items-center gap-2 text-xs mt-1 cursor-pointer">
-            <Checkbox checked={deleteDocsInFolder} onCheckedChange={c=>setDeleteDocsInFolder(!!c)} className="h-3.5 w-3.5" />
+            <Checkbox checked={deleteDocsInFolder} onCheckedChange={c => setDeleteDocsInFolder(!!c)} className="h-3.5 w-3.5" />
             Also move all documents inside to trash
           </label>
           <DialogFooter className="mt-3">
-            <button onClick={()=>setDeleteFolderOpen(false)} className="h-8 px-4 rounded-md text-sm border border-zinc-300 dark:border-zinc-700">Cancel</button>
+            <button onClick={() => setDeleteFolderOpen(false)} className="h-8 px-4 rounded-md text-sm border border-zinc-300 dark:border-zinc-700">Cancel</button>
             <button onClick={handleDeleteFolder} className="h-8 px-4 rounded-md text-sm bg-red-600 hover:bg-red-700 text-white font-semibold">Delete</button>
           </DialogFooter>
         </DialogContent>
@@ -1553,7 +1553,7 @@ export default function DocumentsPage() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mt-3">
-            <button onClick={()=>setDeleteDocOpen(false)} className="h-8 px-4 rounded-md text-sm border border-zinc-300 dark:border-zinc-700">Cancel</button>
+            <button onClick={() => setDeleteDocOpen(false)} className="h-8 px-4 rounded-md text-sm border border-zinc-300 dark:border-zinc-700">Cancel</button>
             <button onClick={handleDeleteDoc} disabled={deleteDocLoading}
               className="h-8 px-4 rounded-md text-sm bg-red-600 hover:bg-red-700 text-white font-semibold disabled:opacity-50">
               {deleteDocLoading ? "Deleting…" : "Move to Trash"}
@@ -1719,7 +1719,7 @@ export default function DocumentsPage() {
             </div>
           </div>
           <DialogFooter className="flex sm:justify-center">
-            <button onClick={()=>setLockModalOpen(false)}
+            <button onClick={() => setLockModalOpen(false)}
               className="h-9 px-6 rounded-md text-xs font-semibold tracking-wide transition-all shadow-md active:scale-95 hover:brightness-110 bg-violet-600 text-white">
               Acknowledge
             </button>
@@ -1783,10 +1783,10 @@ export default function DocumentsPage() {
 
             {/* Drop zone */}
             <div
-              onDragOver={e=>{e.preventDefault();setIsDragOver(true)}}
-              onDragLeave={()=>setIsDragOver(false)}
+              onDragOver={e => { e.preventDefault(); setIsDragOver(true) }}
+              onDragLeave={() => setIsDragOver(false)}
               onDrop={handleDrop}
-              onClick={()=>fileInputRef.current?.click()}
+              onClick={() => fileInputRef.current?.click()}
               className={cn(
                 "relative flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed py-7 cursor-pointer transition-all",
                 isDragOver
@@ -1797,13 +1797,13 @@ export default function DocumentsPage() {
               )}
             >
               <input ref={fileInputRef} type="file" accept=".pdf,.txt,.md,.docx,.pptx" className="hidden"
-                onChange={e=>{ const f=e.target.files?.[0]; if(f) handleFileSelect(f) }} />
+                onChange={e => { const f = e.target.files?.[0]; if (f) handleFileSelect(f) }} />
               {uploadFile ? (
                 <>
                   <FileIcon fileName={uploadFile.name} size="lg" />
                   <p className={cn("text-xs font-semibold mt-1", isDark ? "text-zinc-200" : "text-slate-700")}>{uploadFile.name}</p>
                   <p className="text-[10px] text-zinc-400">{formatSize(uploadFile.size)}</p>
-                  <button onClick={e=>{e.stopPropagation();setUploadFile(null);setUploadTitle("")}}
+                  <button onClick={e => { e.stopPropagation(); setUploadFile(null); setUploadTitle("") }}
                     className="absolute top-2 right-2 w-6 h-6 flex items-center justify-center rounded-full bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors">
                     <X className="w-3 h-3" />
                   </button>
@@ -1824,7 +1824,7 @@ export default function DocumentsPage() {
             {/* Title */}
             <div>
               <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Title *</label>
-              <input value={uploadTitle} onChange={e=>setUploadTitle(e.target.value)} placeholder="Document title"
+              <input value={uploadTitle} onChange={e => setUploadTitle(e.target.value)} placeholder="Document title"
                 className={cn("w-full h-9 px-3 text-sm rounded-lg border outline-none mt-1.5",
                   isDark ? "bg-zinc-900 border-zinc-700 text-zinc-100 placeholder:text-zinc-500" : "bg-white border-slate-300 text-slate-900 placeholder:text-slate-400")} />
             </div>
@@ -1832,7 +1832,7 @@ export default function DocumentsPage() {
             {/* Description */}
             <div>
               <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Description</label>
-              <textarea value={uploadDescription} onChange={e=>setUploadDescription(e.target.value)} placeholder="Optional description" rows={2}
+              <textarea value={uploadDescription} onChange={e => setUploadDescription(e.target.value)} placeholder="Optional description" rows={2}
                 className={cn("w-full px-3 py-2 text-sm rounded-lg border outline-none mt-1.5 resize-none",
                   isDark ? "bg-zinc-900 border-zinc-700 text-zinc-100 placeholder:text-zinc-500" : "bg-white border-slate-300 text-slate-900 placeholder:text-slate-400")} />
             </div>
@@ -1840,7 +1840,7 @@ export default function DocumentsPage() {
             {/* Tags */}
             <div>
               <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Tags</label>
-              <input value={uploadTags} onChange={e=>setUploadTags(e.target.value)} placeholder="e.g. report, finance (comma separated)"
+              <input value={uploadTags} onChange={e => setUploadTags(e.target.value)} placeholder="e.g. report, finance (comma separated)"
                 className={cn("w-full h-9 px-3 text-sm rounded-lg border outline-none mt-1.5",
                   isDark ? "bg-zinc-900 border-zinc-700 text-zinc-100 placeholder:text-zinc-500" : "bg-white border-slate-300 text-slate-900 placeholder:text-slate-400")} />
             </div>
@@ -1850,7 +1850,7 @@ export default function DocumentsPage() {
               <div>
                 <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Download Access</label>
                 <div className="relative mt-1.5">
-                  <select value={uploadDownloadAccess} onChange={e=>setUploadDownloadAccess(e.target.value as any)}
+                  <select value={uploadDownloadAccess} onChange={e => setUploadDownloadAccess(e.target.value as any)}
                     className={cn("w-full appearance-none h-9 pl-3 pr-7 text-sm rounded-lg border outline-none cursor-pointer",
                       isDark ? "bg-zinc-900 border-zinc-700 text-zinc-100" : "bg-white border-slate-300 text-slate-900")}>
                     <option value="member">Member</option>
@@ -1863,7 +1863,7 @@ export default function DocumentsPage() {
               <div>
                 <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider">Search Access</label>
                 <div className="relative mt-1.5">
-                  <select value={uploadSearchAccess} onChange={e=>setUploadSearchAccess(e.target.value as any)}
+                  <select value={uploadSearchAccess} onChange={e => setUploadSearchAccess(e.target.value as any)}
                     className={cn("w-full appearance-none h-9 pl-3 pr-7 text-sm rounded-lg border outline-none cursor-pointer",
                       isDark ? "bg-zinc-900 border-zinc-700 text-zinc-100" : "bg-white border-slate-300 text-slate-900")}>
                     <option value="member">Member</option>
@@ -1886,7 +1886,7 @@ export default function DocumentsPage() {
                   <p className="p-3 text-xs text-zinc-400">No teams found in this project.</p>
                 ) : projectTeams.map(team => (
                   <div key={team.team_id}
-                    onClick={() => setSelectedTeams(p=>({...p,[team.team_id]:!p[team.team_id]}))}
+                    onClick={() => setSelectedTeams(p => ({ ...p, [team.team_id]: !p[team.team_id] }))}
                     className={cn("flex items-center gap-3 px-4 py-2.5 cursor-pointer transition-colors select-none",
                       selectedTeams[team.team_id]
                         ? isDark ? "bg-violet-600/10" : "bg-violet-50"
@@ -1913,14 +1913,14 @@ export default function DocumentsPage() {
 
           {/* Footer */}
           <div className={cn("flex items-center justify-between px-5 py-4 border-t gap-3", isDark ? "border-zinc-800 bg-[#0e1016]" : "border-slate-200 bg-slate-50")}>
-            <button onClick={()=>{resetUpload();setUploadOpen(false)}}
+            <button onClick={() => { resetUpload(); setUploadOpen(false) }}
               className={cn("h-9 px-5 rounded-lg text-sm font-medium border transition-colors",
                 isDark ? "border-zinc-700 text-zinc-300 hover:bg-zinc-800" : "border-slate-300 text-slate-600 hover:bg-slate-100")}>
               Cancel
             </button>
             <button
               onClick={handleUploadSubmit}
-              disabled={!uploadFile || !uploadTitle.trim() || Object.values(selectedTeams).every(v=>!v) || uploadLoading}
+              disabled={!uploadFile || !uploadTitle.trim() || Object.values(selectedTeams).every(v => !v) || uploadLoading}
               className="h-9 px-6 rounded-lg text-sm font-semibold bg-violet-600 hover:bg-violet-700 text-white transition-colors active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-md">
               {uploadLoading ? "Uploading…" : "Upload File"}
             </button>
@@ -1995,7 +1995,7 @@ export default function DocumentsPage() {
                   if (f) {
                     if (f.size > 5 * 1024 * 1024) { setUploadVerError("File exceeds 5MB limit."); return }
                     const ext = f.name.split(".").pop()?.toLowerCase()
-                    if (!["pdf","txt","md","docx","pptx"].includes(ext||"")) { setUploadVerError("Supported formats: PDF, TXT, MD, DOCX, PPTX"); return }
+                    if (!["pdf", "txt", "md", "docx", "pptx"].includes(ext || "")) { setUploadVerError("Supported formats: PDF, TXT, MD, DOCX, PPTX"); return }
                     setUploadVerError("")
                     setUploadVerFile(f)
                   }

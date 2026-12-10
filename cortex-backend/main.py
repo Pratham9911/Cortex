@@ -22,6 +22,7 @@ from migrations.migrate_audit_logs import init_audit_logs_table_and_migrate
 from migrations.migrate_tasks import init_tasks_tables
 from migrations.migrate_notifications import init_notifications_table
 from migrations.migrate_user_account_deletion import init_user_account_deletion_fields
+from migrations.migrate_user_feedback import init_user_feedback_table
 from migrations.migrate_ai_usage_daily import init_ai_usage_daily_table
 from migrations.migrate_ai_model_costs import init_ai_model_costs
 from migrations.migrate_project_storage_daily import init_project_storage_daily
@@ -36,6 +37,7 @@ async def lifespan(app: FastAPI):
     init_tasks_tables()
     init_notifications_table()
     init_user_account_deletion_fields()
+    init_user_feedback_table()
     init_ai_usage_daily_table()
     init_ai_model_costs()
     init_project_storage_daily()
